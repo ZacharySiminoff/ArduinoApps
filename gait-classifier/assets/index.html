@@ -32,6 +32,43 @@
       </section>
 
       <section class="card">
+        <h2>Steps &amp; distance</h2>
+        <div id="steps-unavailable" class="hint hidden">The step counter needs PyTorch, which is still installing or failed to install. Check the app logs.</div>
+        <div class="step-stats">
+          <div><div class="model-name">Steps</div><div id="step-total" class="big-label">–</div></div>
+          <div><div class="model-name">Distance</div><div id="step-distance" class="big-label">–</div><div id="step-distance-yd" class="small"></div></div>
+          <div><div class="model-name">Pace</div><div id="step-cadence" class="big-label">–</div><div class="small">steps / min</div></div>
+        </div>
+        <div id="step-hint" class="hint"></div>
+        <button id="reset-steps" class="secondary">Reset counter</button>
+
+        <h3>1 · Teach it what a step is</h3>
+        <p class="small">Strap the sensor to your ankle, press the button, and tap the screen every time <b>either</b> foot lands. Walk at slow, normal and fast paces; 5–8 minutes in total works well. Your still and bike recordings are used as "no steps" examples.</p>
+        <div class="row">
+          <button id="record-steps">Record tapped walk</button>
+          <button id="train-steps">Train step counter</button>
+        </div>
+        <div id="train-status" class="rec-status hidden">
+          <div id="train-text"></div>
+          <div class="bar"><div id="train-bar"></div></div>
+        </div>
+        <div id="step-model"></div>
+        <div id="step-recordings"></div>
+
+        <h3>2 · Teach it your step length</h3>
+        <p class="small">Stand on a line (e.g. a goal line), enter the distance to another line, press Start and walk normally; press Stop as you cross the far line. Walks at different paces let it learn that faster walking means longer steps.</p>
+        <div class="row">
+          <label>Distance <input id="walk-distance" type="number" value="100" min="5" max="5000" /></label>
+          <label>Unit
+            <select id="walk-unit"><option value="yd">yards</option><option value="m">metres</option></select>
+          </label>
+          <button id="start-walk">Start measured walk</button>
+        </div>
+        <div id="calibration"></div>
+        <div id="walks"></div>
+      </section>
+
+      <section class="card">
         <h2>Live sensor <span id="rate" class="small"></span></h2>
         <div class="plot-title">Acceleration (g) <span class="legend"><i class="x"></i>x <i class="y"></i>y <i class="z"></i>z</span></div>
         <canvas id="acc" height="140"></canvas>
@@ -76,6 +113,18 @@
         <div id="recordings"></div>
       </section>
     </main>
+
+    <div id="overlay" class="overlay hidden">
+      <div id="overlay-title" class="overlay-title"></div>
+      <button id="tap-pad" class="tap-pad">
+        <span id="tap-count">0</span>
+        <span id="tap-hint">tap on every step</span>
+      </button>
+      <div class="overlay-buttons">
+        <button id="overlay-stop">Stop &amp; save</button>
+        <button id="overlay-cancel" class="secondary">Cancel</button>
+      </div>
+    </div>
 
     <script src="libs/socket.io.min.js"></script>
     <script src="libs/arduino.js"></script>

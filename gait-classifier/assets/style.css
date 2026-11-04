@@ -111,3 +111,32 @@ table.cm th { color: var(--muted); font-weight: 500; text-transform: capitalize;
 .rec-list a { color: var(--accent); margin-right: 10px; }
 .rec-list button { padding: 4px 10px; font-size: 12px; }
 .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; color: #fff; font-size: 12px; text-transform: capitalize; }
+
+.card h3 { margin: 18px 0 4px; font-size: 14px; }
+.step-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.step-stats .big-label { font-size: 34px; text-transform: none; }
+#train-bar { background: var(--accent); height: 100%; width: 0; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.tbl th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px; }
+.tbl td { padding: 5px 4px; border-bottom: 1px solid var(--line); }
+.tbl td:last-child { text-align: right; white-space: nowrap; }
+.tbl a { color: var(--accent); margin-right: 10px; }
+.tbl button { padding: 4px 10px; font-size: 12px; }
+.metric { display: inline-block; margin: 8px 18px 0 0; }
+.metric b { display: block; font-size: 22px; }
+
+.overlay {
+  position: fixed; inset: 0; z-index: 10; background: var(--bg);
+  display: flex; flex-direction: column; gap: 12px; padding: 16px;
+}
+.overlay-title { font-size: 18px; font-weight: 600; text-align: center; }
+.tap-pad {
+  flex: 1; border-radius: 16px; font-size: 20px; background: var(--walk);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.tap-pad:active { filter: brightness(1.15); }
+.tap-pad.stop { background: var(--run); }
+#tap-count { font-size: 72px; font-weight: 700; }
+.overlay-buttons { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
+.overlay-buttons button { padding: 16px; font-size: 16px; }

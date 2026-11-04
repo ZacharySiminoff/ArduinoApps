@@ -110,8 +110,11 @@ $('cancel').onclick = () => ui.send_message('cancel_recording');
 
 function renderRecording(rec) {
   const busy = rec.state !== 'idle';
-  $('rec-status').classList.toggle('hidden', !busy);
-  document.querySelectorAll('#record-buttons button').forEach(b => (b.disabled = busy));
+  const gait = busy && rec.kind === 'gait';
+  $('rec-status').classList.toggle('hidden', !gait);
+  document.querySelectorAll('#record-buttons button, #record-steps, #start-walk').forEach(b => (b.disabled = busy));
+  renderOverlay(rec);
+  if (!gait) return;
   if (rec.state === 'countdown') {
     $('rec-text').textContent = `Get ready to ${rec.label}… starting in ${Math.ceil(rec.seconds_left)} s`;
     $('rec-bar').style.width = '0';
@@ -194,11 +197,158 @@ $('recordings').addEventListener('click', e => {
   if (name && confirm(`Delete ${name}?`)) ui.send_message('delete_recording', { name });
 });
 
+
+// ---------- steps & distance ----------
+
+const YD = 0.9144;
+let overlayKind = null;
+let overlayState = null;
+let localTaps = 0;
+
+function renderOverlay(rec) {
+  const open = rec.state !== 'idle' && (rec.kind === 'steps' || rec.kind === 'distance');
+  $('overlay').classList.toggle('hidden', !open);
+  if (!open) { overlayKind = null; return; }
+  if (rec.state === 'recording' && overlayState !== 'recording') localTaps = 0;
+  overlayKind = rec.kind;
+  overlayState = rec.state;
+  const pad = $('tap-pad');
+  const mins = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  pad.classList.toggle('stop', rec.kind === 'distance');
+  if (rec.kind === 'steps') {
+    $('overlay-stop').classList.remove('hidden');
+    if (rec.state === 'countdown') {
+      $('overlay-title').textContent = `Start walking in ${Math.ceil(rec.seconds_left)}…`;
+      $('tap-count').textContent = '–';
+      $('tap-hint').textContent = 'get ready';
+    } else {
+      $('overlay-title').textContent = `Recording · ${mins(rec.elapsed)}`;
+      $('tap-count').textContent = localTaps;
+      $('tap-hint').textContent = 'tap every time a foot lands';
+    }
+  } else {
+    $('overlay-stop').classList.add('hidden');
+    $('overlay-title').textContent = `Walking ${rec.meters.toFixed(1)} m · ${mins(rec.elapsed)}`;
+    $('tap-count').textContent = 'STOP';
+    $('tap-hint').textContent = 'tap as you cross the far line';
+  }
+}
+
+// pointerdown fires the moment a finger touches the screen (click waits for release)
+$('tap-pad').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (overlayKind === 'steps' && overlayState === 'recording') {
+    ui.send_message('step_tap');
+    localTaps += 1;
+    $('tap-count').textContent = localTaps;
+    if (navigator.vibrate) navigator.vibrate(15);
+  } else if (overlayKind === 'distance') {
+    ui.send_message('stop_recording');
+  }
+});
+$('overlay-stop').onclick = () => ui.send_message('stop_recording');
+$('overlay-cancel').onclick = () => { if (confirm('Discard this recording?')) ui.send_message('cancel_recording'); };
+
+$('record-steps').onclick = () => ui.send_message('start_step_recording');
+$('train-steps').onclick = () => ui.send_message('train_steps');
+$('reset-steps').onclick = () => ui.send_message('reset_steps');
+$('start-walk').onclick = () => {
+  const value = Number($('walk-distance').value);
+  const meters = $('walk-unit').value === 'yd' ? value * YD : value;
+  ui.send_message('start_distance_walk', { meters });
+};
+
+ui.on_message('steps', d => {
+  $('step-total').textContent = Math.round(d.total);
+  $('step-cadence').textContent = Math.round(d.cadence);
+  if (d.calibrated) {
+    $('step-distance').textContent = `${d.meters.toFixed(1)} m`;
+    $('step-distance-yd').textContent = `${(d.meters / YD).toFixed(1)} yd · ${d.step_length.toFixed(2)} m per step now`;
+  } else {
+    $('step-distance').textContent = '–';
+    $('step-distance-yd').textContent = 'do a measured walk to enable';
+  }
+});
+
+function renderTraining(t) {
+  const busy = t.state === 'training';
+  $('train-status').classList.toggle('hidden', t.state === 'idle');
+  $('train-steps').disabled = busy;
+  if (busy) {
+    $('train-text').textContent = `Training on the board… ${pct(t.progress || 0)}` +
+      (t.loss != null ? ` · loss ${t.loss.toFixed(3)}` : '');
+    $('train-bar').style.width = pct(t.progress || 0);
+  } else if (t.state === 'error') {
+    $('train-text').textContent = `Training failed: ${t.error}`;
+    $('train-bar').style.width = '0';
+  }
+}
+ui.on_message('step_training', renderTraining);
+
+function renderSteps(st) {
+  $('steps-unavailable').classList.toggle('hidden', st.available);
+  $('record-steps').disabled ||= !st.available;
+  renderTraining(st.training);
+
+  const m = st.model;
+  $('step-hint').textContent = m ? '' : 'Not trained yet: record some tapped walking, then press Train.';
+  if (m) {
+    const e = v => (v == null ? '–' : `${(v * 100).toFixed(1)}%`);
+    const f = v => (v == null ? '–' : v.toFixed(1));
+    $('step-model').innerHTML = `
+      <div class="small" style="margin-top:10px">Tested on the held-out last 20% of each recording
+        (${m.held_out_steps} tapped steps; trained on ${m.train_steps} steps in ${m.train_seconds} s):</div>
+      <span class="metric"><b>${e(m.net_error)}</b><span class="small">neural net count error</span></span>
+      <span class="metric"><b>${e(m.baseline_error)}</b><span class="small">peak-detector count error</span></span>
+      <span class="metric"><b>${f(m.net_false_per_min)}</b><span class="small">net false steps/min (still + bike)</span></span>
+      <span class="metric"><b>${f(m.baseline_false_per_min)}</b><span class="small">peak-detector false steps/min</span></span>`;
+  } else {
+    $('step-model').innerHTML = '';
+  }
+
+  const totalTaps = st.recordings.reduce((a, r) => a + r.taps, 0);
+  const totalSecs = st.recordings.reduce((a, r) => a + r.seconds, 0);
+  $('step-recordings').innerHTML = st.recordings.length ? `
+    <div class="small" style="margin-top:10px">${st.recordings.length} tapped walks · ${totalTaps} steps · ${(totalSecs / 60).toFixed(1)} min</div>
+    <table class="tbl">${st.recordings.map(r => `
+      <tr><td>${r.name}</td><td>${r.seconds} s</td><td>${r.taps} taps</td>
+      <td><a href="api/download/${r.name}">csv</a><button class="secondary" data-name="${r.name}">delete</button></td></tr>`).join('')}
+    </table>` : '';
+
+  const c = st.calibration;
+  if (!c.calibrated) {
+    $('calibration').innerHTML = st.walks.length && !m
+      ? '<p class="hint">Train the step counter to use these walks.</p>' : '';
+  } else if (c.fit === 'linear') {
+    $('calibration').innerHTML = `<p class="small">Step length = ${c.a.toFixed(3)} + ${c.b.toFixed(3)} × cadence (steps/s):
+      ${(c.a + c.b * 1.5).toFixed(2)} m at 90 steps/min, ${(c.a + c.b * 2).toFixed(2)} m at 120 steps/min.</p>`;
+  } else {
+    $('calibration').innerHTML = `<p class="small">Step length: <b>${c.a.toFixed(2)} m</b> (${(c.a / YD * 36).toFixed(1)} in).
+      Add walks at a different pace to adjust for speed.</p>`;
+  }
+  $('walks').innerHTML = st.walks.length ? `
+    <table class="tbl"><tr><th>distance</th><th>time</th><th>steps</th><th>step length</th><th>pace</th><th></th></tr>
+    ${st.walks.map(w => `
+      <tr><td>${w.meters.toFixed(1)} m</td><td>${w.seconds} s</td>
+      <td>${w.steps == null ? '–' : Math.round(w.steps)}</td>
+      <td>${w.step_length == null ? '–' : w.step_length.toFixed(2) + ' m'}</td>
+      <td>${w.cadence == null ? '–' : Math.round(w.cadence * 60) + '/min'}</td>
+      <td><button class="secondary" data-name="${w.name}">delete</button></td></tr>`).join('')}
+    </table>` : '';
+}
+
+for (const id of ['step-recordings', 'walks']) {
+  $(id).addEventListener('click', e => {
+    const name = e.target.dataset.name;
+    if (name && confirm(`Delete ${name}?`)) ui.send_message('delete_recording', { name });
+  });
+}
+
 // ---------- status ----------
 
 ui.on_message('status', s => {
-
   renderRecording(s.recording);
+  renderSteps(s.steps);
   renderModel(s.model);
   renderRecordings(s.recordings);
 });
