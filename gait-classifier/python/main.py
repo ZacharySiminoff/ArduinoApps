@@ -33,8 +33,13 @@ except ImportError as e:   # torch not installed yet: the gait classifier still 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 STEPS_DIR = DATA_DIR / "steps"
 DIST_DIR = DATA_DIR / "distance"
+STEP_TESTS_DIR = DATA_DIR / "step_tests"       # test runs are never used for training
+DIST_TESTS_DIR = DATA_DIR / "distance_tests"
 STEP_MODEL_PATH = DATA_DIR / "step_model.pt"
-FOLDERS = {**{l: l for l in LABELS}, "steps": "steps", "dist": "distance"}  # file prefix -> folder
+FOLDERS = {**{l: l for l in LABELS}, "steps": "steps", "dist": "distance",   # file prefix -> folder
+           "steptest": "step_tests", "disttest": "distance_tests"}
+TAPPED = ("steps", "step_test")                         # recording kinds you tap during
+OPEN_ENDED = ("steps", "step_test", "distance", "distance_test")
 
 LIVE_STEP = SAMPLE_RATE_HZ // 2   # classify / count steps twice a second
 SMOOTHING = 3                     # average votes over the last 3 windows (~1.5 s)
@@ -54,6 +59,7 @@ imu_address = None                # I2C address reported by the sketch, 0 = not 
 rate_hz = 0.0                     # measured sample rate
 
 # kind: gait (fixed length, labelled) | steps (open-ended, with taps) | distance (open-ended, measured walk)
+#       | step_test / distance_test (like steps / distance, but scored instead of trained on)
 recording = {"state": "idle"}     # idle | countdown | recording
 models = GaitModels()
 model_lock = threading.Lock()    # retraining runs on web callback threads
@@ -64,6 +70,7 @@ step_counter = None               # trained step_model.StepCounter
 training = {"state": "idle"}      # idle | training | error
 calibration = {"calibrated": False}
 walks = []                        # measured-distance walks with their step counts
+tests = {"steps": [], "steps_summary": None, "distance": [], "distance_summary": None}
 live_steps = {"total": 0.0, "meters": 0.0, "recent": deque()}
 
 
@@ -100,40 +107,47 @@ def save_recording(label: str, samples: list) -> str:
     return name
 
 
-def save_step_recording(samples: list, taps: list) -> str:
-    STEPS_DIR.mkdir(parents=True, exist_ok=True)
+def save_step_recording(samples: list, taps: list, folder=STEPS_DIR, prefix="steps") -> str:
+    folder.mkdir(parents=True, exist_ok=True)
     tap_col = np.zeros((len(samples), 1))
     for t in taps:
         tap_col[min(t, len(samples) - 1)] += 1
-    name = f"steps_{timestamp()}.csv"
-    np.savetxt(STEPS_DIR / name, np.hstack([np.array(samples), tap_col]), delimiter=",", fmt="%.4f",
+    name = f"{prefix}_{timestamp()}.csv"
+    np.savetxt(folder / name, np.hstack([np.array(samples), tap_col]), delimiter=",", fmt="%.4f",
                header=",".join(CHANNELS + ["tap"]), comments="")
     return name
 
 
-def save_distance_walk(samples: list, meters: float) -> str:
-    DIST_DIR.mkdir(parents=True, exist_ok=True)
-    name = f"dist_{timestamp()}.csv"
-    np.savetxt(DIST_DIR / name, np.array(samples), delimiter=",", fmt="%.4f",
+def save_distance_walk(samples: list, meters: float, folder=DIST_DIR, prefix="dist") -> str:
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{prefix}_{timestamp()}.csv"
+    np.savetxt(folder / name, np.array(samples), delimiter=",", fmt="%.4f",
                header=",".join(CHANNELS), comments="")
-    (DIST_DIR / name).with_suffix(".json").write_text(json.dumps({"meters": meters}))
+    (folder / name).with_suffix(".json").write_text(json.dumps({"meters": meters}))
     return name
 
 
+def load_tapped(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    d = np.loadtxt(path, delimiter=",", skiprows=1, ndmin=2)
+    return d[:, :6], np.repeat(np.arange(len(d)), d[:, 6].astype(int))
+
+
 def load_step_recordings() -> list[tuple[np.ndarray, np.ndarray]]:
-    out = []
-    for path in sorted(STEPS_DIR.glob("*.csv")):
-        d = np.loadtxt(path, delimiter=",", skiprows=1, ndmin=2)
-        taps = np.repeat(np.arange(len(d)), d[:, 6].astype(int))
-        out.append((d[:, :6], taps))
-    return out
+    return [load_tapped(path) for path in sorted(STEPS_DIR.glob("*.csv"))]
+
+
+_step_info = {}   # (path, mtime) -> list entry, so status updates don't re-read big files
 
 
 def list_step_recordings() -> list[dict]:
     out = []
     for path in sorted(STEPS_DIR.glob("*.csv")):
-        d = np.loadtxt(path, delimiter=",", skiprows=1, ndmin=2)
-        out.append({"name": path.name, "seconds": round(len(d) / SAMPLE_RATE_HZ, 1), "taps": int(d[:, 6].sum())})
+        key = (path, path.stat().st_mtime)
+        if key not in _step_info:
+            data, taps = load_tapped(path)
+            _step_info[key] = {"name": path.name, "seconds": round(len(data) / SAMPLE_RATE_HZ, 1),
+                               "taps": len(taps)}
+        out.append(_step_info[key])
     return out
 
 
@@ -175,6 +189,51 @@ def recalibrate():
                       "cadence": round(steps / seconds, 2) if steps else None})
     walks = table
     calibration = step_model.fit_step_length([w for w in table if w["steps"]]) if counter else {"calibrated": False}
+    rescore_tests()
+
+
+def rescore_tests():
+    """Score every test run with the current network and step length."""
+    global tests
+    with step_lock:
+        counter = step_counter
+    step_rows, dist_rows = [], []
+    if counter:
+        baseline = counter.report.get("baseline")
+        for path in sorted(STEP_TESTS_DIR.glob("*.csv")):
+            data, taps = load_tapped(path)
+            step_rows.append({"name": path.name, "seconds": round(len(data) / SAMPLE_RATE_HZ, 1),
+                              **step_model.score_step_test(counter, data, taps, baseline)})
+    if counter and calibration.get("calibrated"):
+        for path in sorted(DIST_TESTS_DIR.glob("*.csv")):
+            data = np.loadtxt(path, delimiter=",", skiprows=1, ndmin=2)
+            meters = json.loads(path.with_suffix(".json").read_text())["meters"]
+            steps, predicted = step_model.predict_distance(counter, calibration, data)
+            dist_rows.append({"name": path.name, "meters": meters, "seconds": round(len(data) / SAMPLE_RATE_HZ, 1),
+                              "steps": steps, "predicted": predicted, "error": predicted - meters,
+                              "error_pct": (predicted - meters) / meters})
+    tests = {"steps": [{k: v for k, v in r.items() if k != "segment_errors"} for r in step_rows],
+             "steps_summary": step_test_summary(step_rows),
+             "distance": dist_rows,
+             "distance_summary": {"runs": len(dist_rows),
+                                  "abs_pct": float(np.mean([abs(r["error_pct"]) for r in dist_rows])),
+                                  "pct": step_model.summarize([r["error_pct"] for r in dist_rows]),
+                                  "meters": step_model.summarize([r["error"] for r in dist_rows])}
+             if dist_rows else None}
+
+
+def step_test_summary(rows: list[dict]) -> dict | None:
+    rows = [r for r in rows if r["true"]]
+    if not rows:
+        return None
+    true = sum(r["true"] for r in rows)
+    predicted = sum(r["predicted"] for r in rows)
+    out = {"runs": len(rows), "true": true, "predicted": predicted, "overall_pct": (predicted - true) / true,
+           "pct": step_model.summarize([r["error_pct"] for r in rows]),
+           "segments": step_model.summarize([e for r in rows for e in r["segment_errors"]])}
+    if all(r["baseline"] is not None for r in rows):
+        out["baseline_pct"] = (sum(r["baseline"] for r in rows) - true) / true
+    return out
 
 
 def load_step_model():
@@ -255,6 +314,9 @@ def status() -> dict:
         rec["elapsed"] = len(recording["samples"]) / SAMPLE_RATE_HZ
         rec["progress"] = len(recording["samples"]) / recording["needed"]
         rec["taps"] = len(recording.get("taps", []))
+        if "start_total" in recording:   # what the live counter has seen since the start
+            rec["model_steps"] = live_steps["total"] - recording["start_total"]
+            rec["model_meters"] = live_steps["meters"] - recording["start_meters"]
     return {
         "labels": LABELS,
         "axes": AXES,
@@ -270,6 +332,7 @@ def status() -> dict:
             "recordings": list_step_recordings(),
             "walks": walks,
             "calibration": calibration,
+            "tests": tests,
         },
     }
 
@@ -284,7 +347,14 @@ def start_recording(**fields):
             return
         recording.clear()
         recording.update(fields, samples=[])
+        if recording["state"] == "recording":
+            mark_start()
     broadcast_status()
+
+
+def mark_start():
+    """Remember the live counter's position so a test can show the model's count so far."""
+    recording.update(start_total=live_steps["total"], start_meters=live_steps["meters"])
 
 
 def on_start_recording(sid, data):
@@ -298,27 +368,31 @@ def on_start_recording(sid, data):
 
 
 def on_start_step_recording(sid, data):
-    start_recording(kind="steps", state="countdown", starts_at=time.time() + 3,
+    kind = "step_test" if data and data.get("test") else "steps"
+    if kind == "step_test" and step_counter is None:
+        return
+    start_recording(kind=kind, state="countdown", starts_at=time.time() + 3,
                     needed=MAX_OPEN_RECORDING, taps=[])
 
 
 def on_start_distance_walk(sid, data):
     meters = float(data.get("meters", 0))
-    if not 5 <= meters <= 5000:
+    kind = "distance_test" if data.get("test") else "distance"
+    if not 5 <= meters <= 5000 or (kind == "distance_test" and not calibration.get("calibrated")):
         return
-    start_recording(kind="distance", state="recording", meters=meters, needed=MAX_OPEN_RECORDING)
+    start_recording(kind=kind, state="recording", meters=meters, needed=MAX_OPEN_RECORDING)
 
 
 def on_step_tap(sid, data):
     with lock:
-        if recording.get("kind") == "steps" and recording["state"] == "recording":
+        if recording.get("kind") in TAPPED and recording["state"] == "recording":
             recording["taps"].append(len(recording["samples"]))
 
 
 def on_stop_recording(sid, data):
-    """Ends an open-ended (steps / distance) recording; the loop saves it."""
+    """Ends an open-ended recording; the loop saves it."""
     with lock:
-        if recording["state"] == "recording" and recording.get("kind") in ("steps", "distance"):
+        if recording["state"] == "recording" and recording.get("kind") in OPEN_ENDED:
             recording["needed"] = len(recording["samples"])
 
 
@@ -337,6 +411,8 @@ def on_delete_recording(sid, data):
         retrain()
     elif path.parent == DIST_DIR:
         recalibrate()
+    elif path.parent in (STEP_TESTS_DIR, DIST_TESTS_DIR):
+        rescore_tests()
     broadcast_status()
 
 
@@ -435,10 +511,25 @@ def save_finished(rec: dict):
         retrain()
     elif kind == "steps":
         name = save_step_recording(rec["samples"], rec["taps"])
-    else:
+    elif kind == "distance":
         name = save_distance_walk(rec["samples"], rec["meters"])
         recalibrate()
+    elif kind == "step_test":
+        name = save_step_recording(rec["samples"], rec["taps"], STEP_TESTS_DIR, "steptest")
+        rescore_tests()
+        report_test("steps", name)
+    else:
+        name = save_distance_walk(rec["samples"], rec["meters"], DIST_TESTS_DIR, "disttest")
+        rescore_tests()
+        report_test("distance", name)
     logger.info(f"Saved {name}")
+
+
+def report_test(kind: str, name: str):
+    """Show the result of the test run that just finished."""
+    row = next((r for r in tests[kind] if r["name"] == name), None)
+    if row:
+        web_ui.send_message("test_result", {"kind": kind, **row})
 
 
 last_rate_check = (time.time(), 0)
@@ -460,6 +551,7 @@ def loop():
         if recording["state"] == "countdown" and now >= recording["starts_at"]:
             recording["state"] = "recording"
             recording["samples"] = []
+            mark_start()
         elif recording["state"] == "recording" and len(recording["samples"]) >= recording["needed"]:
             finished = dict(recording)
             recording.clear()

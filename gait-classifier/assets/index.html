@@ -43,7 +43,7 @@
         <button id="reset-steps" class="secondary">Reset counter</button>
 
         <h3>1 · Teach it what a step is</h3>
-        <p class="small">Strap the sensor to your ankle, press the button, and tap the screen every time <b>either</b> foot lands. Walk at slow, normal and fast paces; 5–8 minutes in total works well. Your still and bike recordings are used as "no steps" examples.</p>
+        <p class="small">Strap the sensor to your ankle, press the button, and tap the screen every time <b>the foot with the sensor</b> lands (once per stride). The model counts those strides and doubles them to get steps. Walk at slow, normal and fast paces; 5–8 minutes in total works well. Your still and bike recordings are used as "no steps" examples.</p>
         <div class="row">
           <button id="record-steps">Record tapped walk</button>
           <button id="train-steps">Train step counter</button>
@@ -66,6 +66,22 @@
         </div>
         <div id="calibration"></div>
         <div id="walks"></div>
+
+        <h3>3 · Test the step counter</h3>
+        <p class="small">Walk and tap every time the sensor foot lands, just like when recording. The model's count is compared with your taps. Test runs are never used for training, so they measure how well it works on new walking. Several runs give an average error and a 95% confidence interval.</p>
+        <div class="row"><button id="start-step-test">Start step test</button></div>
+        <div id="step-tests"></div>
+
+        <h3>4 · Test the distance</h3>
+        <p class="small">Enter a distance you can mark out, press Start on the start line, walk, and tap STOP as you cross the finish. The board's estimate is compared with the real distance. Test walks aren't used for calibration.</p>
+        <div class="row">
+          <label>Distance <input id="test-distance" type="number" value="50" min="5" max="5000" /></label>
+          <label>Unit
+            <select id="test-unit"><option value="yd">yards</option><option value="m">metres</option></select>
+          </label>
+          <button id="start-dist-test">Start distance test</button>
+        </div>
+        <div id="dist-tests"></div>
       </section>
 
       <section class="card">
@@ -120,10 +136,18 @@
         <span id="tap-count">0</span>
         <span id="tap-hint">tap on every step</span>
       </button>
+      <div id="overlay-live" class="overlay-live"></div>
       <div class="overlay-buttons">
         <button id="overlay-stop">Stop &amp; save</button>
         <button id="overlay-cancel" class="secondary">Cancel</button>
       </div>
+    </div>
+
+    <div id="result" class="overlay result hidden">
+      <div id="result-title" class="overlay-title"></div>
+      <div id="result-error" class="result-error"></div>
+      <div id="result-body" class="result-body"></div>
+      <button id="result-done">Done</button>
     </div>
 
     <script src="libs/socket.io.min.js"></script>

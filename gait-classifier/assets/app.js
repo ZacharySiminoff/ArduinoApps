@@ -112,7 +112,8 @@ function renderRecording(rec) {
   const busy = rec.state !== 'idle';
   const gait = busy && rec.kind === 'gait';
   $('rec-status').classList.toggle('hidden', !gait);
-  document.querySelectorAll('#record-buttons button, #record-steps, #start-walk').forEach(b => (b.disabled = busy));
+  document.querySelectorAll('#record-buttons button, #record-steps, #start-walk, #start-step-test, #start-dist-test')
+    .forEach(b => (b.disabled = busy));
   renderOverlay(rec);
   if (!gait) return;
   if (rec.state === 'countdown') {
@@ -201,61 +202,82 @@ $('recordings').addEventListener('click', e => {
 // ---------- steps & distance ----------
 
 const YD = 0.9144;
+const TAPPED = ['steps', 'step_test'];
+const OPEN_ENDED = ['steps', 'step_test', 'distance', 'distance_test'];
 let overlayKind = null;
 let overlayState = null;
 let localTaps = 0;
+const signed = (v, digits = 1) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(digits)}`;
+const signedPct = v => `${signed(v * 100)}%`;
+const when = name => {   // "steptest_20261104-153012.csv" -> "11/04 15:30"
+  const m = name.match(/_\d{4}(\d{2})(\d{2})-(\d{2})(\d{2})/);
+  return m ? `${m[1]}/${m[2]} ${m[3]}:${m[4]}` : name;
+};
+const metersText = m => `${m.toFixed(1)} m (${(m / YD).toFixed(1)} yd)`;
 
 function renderOverlay(rec) {
-  const open = rec.state !== 'idle' && (rec.kind === 'steps' || rec.kind === 'distance');
+  const open = rec.state !== 'idle' && OPEN_ENDED.includes(rec.kind);
   $('overlay').classList.toggle('hidden', !open);
   if (!open) { overlayKind = null; return; }
   if (rec.state === 'recording' && overlayState !== 'recording') localTaps = 0;
   overlayKind = rec.kind;
   overlayState = rec.state;
+  const test = rec.kind.endsWith('_test');
   const pad = $('tap-pad');
   const mins = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-  pad.classList.toggle('stop', rec.kind === 'distance');
-  if (rec.kind === 'steps') {
+  pad.classList.toggle('stop', !TAPPED.includes(rec.kind));
+  $('overlay-live').textContent = '';
+  if (TAPPED.includes(rec.kind)) {
     $('overlay-stop').classList.remove('hidden');
+    $('overlay-stop').textContent = test ? 'Finish test' : 'Stop & save';
     if (rec.state === 'countdown') {
       $('overlay-title').textContent = `Start walking in ${Math.ceil(rec.seconds_left)}…`;
       $('tap-count').textContent = '–';
       $('tap-hint').textContent = 'get ready';
     } else {
-      $('overlay-title').textContent = `Recording · ${mins(rec.elapsed)}`;
+      $('overlay-title').textContent = `${test ? 'Step test' : 'Recording'} · ${mins(rec.elapsed)}`;
       $('tap-count').textContent = localTaps;
-      $('tap-hint').textContent = 'tap every time a foot lands';
+      $('tap-hint').textContent = 'tap every time the sensor foot lands';
+      $('overlay-live').textContent = `you: ${localTaps * 2} steps` +
+        (test && rec.model_steps != null ? ` · model: ${Math.round(rec.model_steps)} steps (≈1 s behind)` : '');
     }
   } else {
     $('overlay-stop').classList.add('hidden');
-    $('overlay-title').textContent = `Walking ${rec.meters.toFixed(1)} m · ${mins(rec.elapsed)}`;
+    $('overlay-title').textContent = `${test ? 'Distance test' : 'Walking'} ${metersText(rec.meters)} · ${mins(rec.elapsed)}`;
     $('tap-count').textContent = 'STOP';
-    $('tap-hint').textContent = 'tap as you cross the far line';
+    $('tap-hint').textContent = 'tap as you cross the finish line';
+    if (test && rec.model_meters != null) $('overlay-live').textContent = `model so far: ${rec.model_meters.toFixed(1)} m`;
   }
 }
 
 // pointerdown fires the moment a finger touches the screen (click waits for release)
 $('tap-pad').addEventListener('pointerdown', e => {
   e.preventDefault();
-  if (overlayKind === 'steps' && overlayState === 'recording') {
+  if (TAPPED.includes(overlayKind) && overlayState === 'recording') {
     ui.send_message('step_tap');
     localTaps += 1;
     $('tap-count').textContent = localTaps;
     if (navigator.vibrate) navigator.vibrate(15);
-  } else if (overlayKind === 'distance') {
+  } else if (overlayKind === 'distance' || overlayKind === 'distance_test') {
     ui.send_message('stop_recording');
   }
 });
 $('overlay-stop').onclick = () => ui.send_message('stop_recording');
 $('overlay-cancel').onclick = () => { if (confirm('Discard this recording?')) ui.send_message('cancel_recording'); };
 
-$('record-steps').onclick = () => ui.send_message('start_step_recording');
+$('record-steps').onclick = () => ui.send_message('start_step_recording', { test: false });
+$('start-step-test').onclick = () => ui.send_message('start_step_recording', { test: true });
 $('train-steps').onclick = () => ui.send_message('train_steps');
 $('reset-steps').onclick = () => ui.send_message('reset_steps');
 $('start-walk').onclick = () => {
   const value = Number($('walk-distance').value);
   const meters = $('walk-unit').value === 'yd' ? value * YD : value;
-  ui.send_message('start_distance_walk', { meters });
+  ui.send_message('start_distance_walk', { meters, test: false });
+};
+$('start-dist-test').onclick = () => {
+  const value = Number($('test-distance').value);
+  const meters = $('test-unit').value === 'yd' ? value * YD : value;
+  ui.send_message('start_distance_walk', { meters, test: true });
 };
 
 ui.on_message('steps', d => {
@@ -309,9 +331,9 @@ function renderSteps(st) {
   const totalTaps = st.recordings.reduce((a, r) => a + r.taps, 0);
   const totalSecs = st.recordings.reduce((a, r) => a + r.seconds, 0);
   $('step-recordings').innerHTML = st.recordings.length ? `
-    <div class="small" style="margin-top:10px">${st.recordings.length} tapped walks · ${totalTaps} steps · ${(totalSecs / 60).toFixed(1)} min</div>
+    <div class="small" style="margin-top:10px">${st.recordings.length} tapped walks · ${totalTaps * 2} steps · ${(totalSecs / 60).toFixed(1)} min</div>
     <table class="tbl">${st.recordings.map(r => `
-      <tr><td>${r.name}</td><td>${r.seconds} s</td><td>${r.taps} taps</td>
+      <tr><td>${r.name}</td><td>${r.seconds} s</td><td>${r.taps} taps = ${r.taps * 2} steps</td>
       <td><a href="api/download/${r.name}">csv</a><button class="secondary" data-name="${r.name}">delete</button></td></tr>`).join('')}
     </table>` : '';
 
@@ -335,9 +357,83 @@ function renderSteps(st) {
       <td>${w.cadence == null ? '–' : Math.round(w.cadence * 60) + '/min'}</td>
       <td><button class="secondary" data-name="${w.name}">delete</button></td></tr>`).join('')}
     </table>` : '';
+
+  $('start-step-test').disabled ||= !m;
+  $('start-dist-test').disabled ||= !c.calibrated;
+  renderTests(st.tests, m, c.calibrated);
 }
 
-for (const id of ['step-recordings', 'walks']) {
+// ---------- test runs ----------
+
+function ciText(s, fmt) {
+  if (!s.ci95) return 'do at least 2 runs for a confidence interval';
+  return `95% confidence interval for the average: ${fmt(s.ci95[0])} to ${fmt(s.ci95[1])}`;
+}
+
+function renderTests(t, model, calibrated) {
+  const s = t.steps_summary;
+  let html = model ? '' : '<p class="hint">Train the step counter first.</p>';
+  if (s) {
+    const seg = s.segments;
+    html += `<div class="summary">
+      <span class="metric"><b>${signedPct(s.overall_pct)}</b><span class="small">overall error (${Math.round(s.predicted)} counted / ${s.true} tapped)</span></span>
+      <span class="metric"><b>${s.pct.sd == null ? '–' : '±' + (s.pct.sd * 100).toFixed(1) + '%'}</b><span class="small">spread between runs (SD)</span></span>
+      ${seg ? `<span class="metric"><b>±${(seg.sd ?? Math.abs(seg.mean)).toFixed(1)}</b><span class="small">steps per 10 s (SD)</span></span>` : ''}
+      ${s.baseline_pct != null ? `<span class="metric"><b>${signedPct(s.baseline_pct)}</b><span class="small">peak detector on the same runs</span></span>` : ''}
+      <p class="small">${s.runs} run${s.runs > 1 ? 's' : ''}. Average error per run ${signedPct(s.pct.mean)}; ${ciText(s.pct, signedPct)}.
+        ${seg && seg.sd != null ? `In any 10-second stretch the count is off by ${signed(seg.mean)} steps on average, and 95% of stretches are within ±${(1.96 * seg.sd).toFixed(1)} steps.` : ''}
+        Negative means the model missed steps; positive means it counted extra.</p>
+    </div>`;
+  }
+  if (t.steps.length) {
+    html += `<table class="tbl"><tr><th>test</th><th>time</th><th>tapped</th><th>model</th><th>error</th><th></th></tr>
+      ${t.steps.map(r => `<tr><td>${when(r.name)}</td><td>${r.seconds} s</td><td>${r.true}</td>
+        <td>${Math.round(r.predicted)}</td><td>${r.error_pct == null ? '–' : signedPct(r.error_pct)}</td>
+        <td><a href="api/download/${r.name}">csv</a><button class="secondary" data-name="${r.name}">delete</button></td></tr>`).join('')}
+    </table>`;
+  }
+  $('step-tests').innerHTML = html;
+
+  const d = t.distance_summary;
+  html = calibrated ? '' : '<p class="hint">Do a measured walk in step 2 first.</p>';
+  if (d) {
+    html += `<div class="summary">
+      <span class="metric"><b>${(d.abs_pct * 100).toFixed(1)}%</b><span class="small">average size of error</span></span>
+      <span class="metric"><b>${signedPct(d.pct.mean)}</b><span class="small">average error (bias)</span></span>
+      <span class="metric"><b>${d.pct.sd == null ? '–' : '±' + (d.pct.sd * 100).toFixed(1) + '%'}</b><span class="small">spread between runs (SD)</span></span>
+      <p class="small">${d.runs} run${d.runs > 1 ? 's' : ''}. ${ciText(d.pct, signedPct)}.
+        In metres: average ${signed(d.meters.mean)} m, ${ciText(d.meters, v => signed(v) + ' m')}.</p>
+    </div>`;
+  }
+  if (t.distance.length) {
+    html += `<table class="tbl"><tr><th>actual</th><th>estimated</th><th>error</th><th>time</th><th></th></tr>
+      ${t.distance.map(r => `<tr><td>${metersText(r.meters)}</td><td>${metersText(r.predicted)}</td>
+        <td>${signed(r.error)} m (${signedPct(r.error_pct)})</td><td>${r.seconds} s</td>
+        <td><button class="secondary" data-name="${r.name}">delete</button></td></tr>`).join('')}
+    </table>`;
+  }
+  $('dist-tests').innerHTML = html;
+}
+
+ui.on_message('test_result', r => {
+  if (r.kind === 'steps') {
+    $('result-title').textContent = 'Step test result';
+    $('result-error').textContent = r.error_pct == null ? '–' : signedPct(r.error_pct);
+    $('result-body').innerHTML = `You tapped ${r.true / 2} × 2 = <b>${r.true}</b> steps<br>
+      The model counted <b>${Math.round(r.predicted)}</b> (${signed(r.error)} steps)<br>` +
+      (r.baseline != null ? `The peak detector counted ${r.baseline}<br>` : '') + `${r.seconds} s of walking`;
+  } else {
+    $('result-title').textContent = 'Distance test result';
+    $('result-error').textContent = signedPct(r.error_pct);
+    $('result-body').innerHTML = `Actual: <b>${metersText(r.meters)}</b><br>
+      Estimated: <b>${metersText(r.predicted)}</b><br>
+      Error: ${signed(r.error)} m · ${Math.round(r.steps)} steps in ${r.seconds} s`;
+  }
+  $('result').classList.remove('hidden');
+});
+$('result-done').onclick = () => $('result').classList.add('hidden');
+
+for (const id of ['step-recordings', 'walks', 'step-tests', 'dist-tests']) {
   $(id).addEventListener('click', e => {
     const name = e.target.dataset.name;
     if (name && confirm(`Delete ${name}?`)) ui.send_message('delete_recording', { name });

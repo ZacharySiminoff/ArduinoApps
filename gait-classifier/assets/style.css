@@ -140,3 +140,9 @@ table.cm th { color: var(--muted); font-weight: 500; text-transform: capitalize;
 #tap-count { font-size: 72px; font-weight: 700; }
 .overlay-buttons { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
 .overlay-buttons button { padding: 16px; font-size: 16px; }
+.overlay-live { text-align: center; font-size: 15px; color: var(--muted); min-height: 1.4em; }
+.result { justify-content: center; text-align: center; z-index: 11; }
+.result-error { font-size: 64px; font-weight: 700; }
+.result-body { font-size: 17px; line-height: 1.7; }
+.result button { padding: 16px; font-size: 16px; margin-top: 16px; }
+.summary { margin-top: 8px; }

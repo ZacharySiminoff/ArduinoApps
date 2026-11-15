@@ -1,10 +1,12 @@
 """Step counting (a small PyTorch network) and distance estimation.
 
-Training labels come from the web page: while walking you tap the phone on
-every heel strike (either foot). Each tap becomes a small Gaussian bump that
-integrates to exactly 1 step, so the target is a "step density" signal and
-the step count is simply its running sum. Spreading each tap over ~0.1 s
-makes the target tolerant of taps that are a little early or late.
+Training labels come from the web page: while walking you tap the phone
+every time the foot WITH THE SENSOR lands. The other foot is hard to see from
+one ankle and caused false counts, so the network only learns sensor-foot
+strikes and the step count is that number times 2. Each tap becomes a small
+Gaussian bump that integrates to exactly 1, so the target is a "strike
+density" signal and the count is simply its running sum. Spreading each tap
+over ~0.1 s makes the target tolerant of taps that are a little early or late.
 
 The network is a tiny 1-D convolutional encoder/decoder (~5k weights). It
 works on a 4x-downsampled copy of the signal and expands back to 50 Hz, which
@@ -18,6 +20,7 @@ import time
 import numpy as np
 import torch
 import torch.nn as nn
+from numpy.lib.stride_tricks import sliding_window_view
 
 from gait_model import SAMPLE_RATE_HZ
 
@@ -30,6 +33,10 @@ BATCH = 32
 VAL_FRACTION = 0.2       # last 20% of every recording is held out for testing
 NEGATIVE_SHARE = 0.3     # fraction of training crops taken from still/bike
 LIVE_DELAY = 48          # samples of look-ahead the live counter waits for (~1 s)
+STEPS_PER_TAP = 2        # one tap per sensor-foot strike = two steps
+SEGMENT_SECONDS = 10     # test runs are also scored in 10 s pieces
+MOTION_GATE = 40         # deg/s: no steps unless the ankle rotates faster than this ...
+GATE_HALF = 50           # ... somewhere within 1 s either side
 
 torch.set_num_threads(3)  # leave one core for the app itself
 
@@ -56,6 +63,15 @@ class StepNet(nn.Module):
         return self.net(x).squeeze(1)
 
 
+def moving(data: np.ndarray) -> np.ndarray:
+    """1 where the ankle is rotating (a step is possible), else 0. A step
+    always swings the ankle (>220 deg/s in the recordings, vs ~7 standing), but
+    the network has only seen stillness with the sensor upright on the ankle
+    and drifts to ~13 false steps/min lying flat; this rules that out."""
+    gyro = np.pad(np.linalg.norm(data[:, 3:6], axis=1), GATE_HALF, mode="edge")
+    return (sliding_window_view(gyro, 2 * GATE_HALF + 1).max(axis=1) > MOTION_GATE).astype(float)
+
+
 def tap_density(n_samples: int, taps) -> np.ndarray:
     """Target signal: one unit-area Gaussian per tap."""
     t = np.arange(n_samples)
@@ -75,13 +91,13 @@ class StepCounter:
         self.report = report
 
     def density(self, data: np.ndarray) -> np.ndarray:
-        """Per-sample step density for an (n, 6) array of any length."""
+        """Per-sample step density (both feet) for an (n, 6) array of any length."""
         n = len(data)
         pad = (-n) % 4
         x = (np.vstack([data, np.repeat(data[-1:], pad, axis=0)]) - self.mean) / self.std
         with torch.no_grad():
             out = self.net(torch.tensor(x.T[None], dtype=torch.float32))[0].numpy()
-        return out[:n]
+        return out[:n] * moving(data) * STEPS_PER_TAP
 
     def count(self, data: np.ndarray) -> float:
         return float(self.density(data).sum()) if len(data) >= 8 else 0.0
@@ -101,7 +117,8 @@ class StepCounter:
 # ---------- simple baseline: peak detector ----------
 
 def _peaks(data: np.ndarray, threshold: float, min_gap: int) -> int:
-    """Count peaks of smoothed rotation speed above a threshold, at least min_gap apart."""
+    """Count peaks of smoothed rotation speed (one per sensor-foot swing) above
+    a threshold, at least min_gap apart."""
     signal = np.convolve(np.linalg.norm(data[:, 3:], axis=1), np.ones(5) / 5, mode="same")
     is_peak = (signal[1:-1] > signal[:-2]) & (signal[1:-1] >= signal[2:]) & (signal[1:-1] > threshold)
     count, last = 0, -min_gap
@@ -117,17 +134,16 @@ def fit_baseline(walks, negatives) -> dict:
     best = None
     for threshold in np.percentile(all_gyro, np.arange(40, 96, 5)):
         for min_gap in (10, 15, 20, 25, 30, 40):
-            for per_peak in (1, 2):   # the ankle sees its own foot strongly, the other foot weakly
-                err = sum(abs(_peaks(d, threshold, min_gap) * per_peak - len(taps)) for d, taps in walks)
-                err += sum(_peaks(d, threshold, min_gap) * per_peak for d in negatives)
-                if best is None or err < best[0]:
-                    best = (err, float(threshold), min_gap, per_peak)
-    _, threshold, min_gap, per_peak = best
-    return {"threshold": threshold, "min_gap": min_gap, "per_peak": per_peak}
+            err = sum(abs(_peaks(d, threshold, min_gap) - len(taps)) for d, taps in walks)
+            err += sum(_peaks(d, threshold, min_gap) for d in negatives)
+            if best is None or err < best[0]:
+                best = (err, float(threshold), min_gap)
+    _, threshold, min_gap = best
+    return {"threshold": threshold, "min_gap": min_gap}
 
 
 def baseline_count(data: np.ndarray, params: dict) -> int:
-    return _peaks(data, params["threshold"], params["min_gap"]) * params["per_peak"]
+    return _peaks(data, params["threshold"], params["min_gap"]) * STEPS_PER_TAP
 
 
 # ---------- training ----------
@@ -207,7 +223,7 @@ def evaluate(counter: StepCounter, train_walks, train_neg, val_walks, val_neg) -
     rows = []
     for d, taps in val_walks:
         if len(d) >= 8:
-            rows.append({"true": int(len(taps)), "net": counter.count(d), "baseline": baseline_count(d, baseline),
+            rows.append({"true": int(len(taps)) * STEPS_PER_TAP, "net": counter.count(d), "baseline": baseline_count(d, baseline),
                          "seconds": round(len(d) / SAMPLE_RATE_HZ, 1)})
     true = sum(r["true"] for r in rows)
     neg_minutes = sum(len(d) for d in val_neg) / SAMPLE_RATE_HZ / 60
@@ -227,8 +243,46 @@ def evaluate(counter: StepCounter, train_walks, train_neg, val_walks, val_neg) -
         "net_false_per_min": false_per_min(counter.count),
         "baseline_false_per_min": false_per_min(lambda d: baseline_count(d, baseline)),
         "baseline": baseline,
-        "train_steps": int(sum(len(t) for _, t in train_walks)),
+        "train_steps": int(sum(len(t) for _, t in train_walks)) * STEPS_PER_TAP,
     }
+
+
+# ---------- test runs (uncertainty) ----------
+
+# two-sided 95% Student-t critical values by degrees of freedom; 1.96 beyond 30
+T95 = {1: 12.71, 2: 4.30, 3: 3.18, 4: 2.78, 5: 2.57, 6: 2.45, 7: 2.36, 8: 2.31, 9: 2.26,
+       10: 2.23, 12: 2.18, 15: 2.13, 20: 2.09, 25: 2.06, 30: 2.04}
+
+
+def t95(df: int) -> float:
+    return T95[max(k for k in T95 if k <= df)] if df <= 30 else 1.96
+
+
+def summarize(errors) -> dict | None:
+    """Mean, spread and 95% confidence interval of the mean for a list of errors."""
+    e = np.asarray(errors, dtype=float)
+    if len(e) == 0:
+        return None
+    sd = float(e.std(ddof=1)) if len(e) > 1 else None
+    half = t95(len(e) - 1) * sd / np.sqrt(len(e)) if sd is not None else None
+    return {"n": len(e), "mean": float(e.mean()), "sd": sd, "rms": float(np.sqrt((e ** 2).mean())),
+            "ci95": [float(e.mean() - half), float(e.mean() + half)] if half is not None else None}
+
+
+def score_step_test(counter: StepCounter, data: np.ndarray, taps, baseline: dict | None) -> dict:
+    """Compare the model's count with the tapped count for one test run, as a
+    whole and in 10 s pieces (the pieces show how much the error varies)."""
+    taps = np.asarray(taps)
+    density = counter.density(data)
+    true = len(taps) * STEPS_PER_TAP
+    pred = float(density.sum())
+    seg = SEGMENT_SECONDS * SAMPLE_RATE_HZ
+    pieces = [float(density[s:s + seg].sum()) - STEPS_PER_TAP * int(((taps >= s) & (taps < s + seg)).sum())
+              for s in range(0, len(data) - seg + 1, seg)]
+    return {"true": true, "predicted": pred, "error": pred - true,
+            "error_pct": (pred - true) / true if true else None,
+            "baseline": baseline_count(data, baseline) if baseline else None,
+            "segment_errors": pieces}
 
 
 # ---------- distance ----------
@@ -255,3 +309,10 @@ def step_length(cal: dict, cadence: float) -> float:
     if not cal.get("calibrated"):
         return 0.0
     return float(np.clip(cal["a"] + cal["b"] * cadence, cal["min"], cal["max"]))
+
+
+def predict_distance(counter: StepCounter, cal: dict, data: np.ndarray) -> tuple[float, float]:
+    """(steps, metres) for a whole walk, using its average cadence."""
+    steps = counter.count(data)
+    cadence = steps / (len(data) / SAMPLE_RATE_HZ)
+    return steps, steps * step_length(cal, cadence)

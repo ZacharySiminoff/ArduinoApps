@@ -17,7 +17,8 @@ neural nets.
 Strap the board and sensor to the **outside of the ankle**, with the sensor
 held firmly against the leg so it can't flop around. Use the same placement
 and orientation for training and testing. Power the board from a USB power
-bank and open the web page on a phone on the same Wi-Fi.
+bank and open the web page on a phone on the same Wi-Fi, or on the phone's
+hotspot (see **Using it away from Wi-Fi** below).
 
 ## How it works
 
@@ -48,6 +49,24 @@ vote, written in numpy (`python/gait_model.py`).
 everything else. The web page shows accuracy and a confusion matrix for both
 models.
 
+**Step counter (`python/step_model.py`):** a small PyTorch 1-D convolutional
+network, trained on the board. While walking you tap the phone each time the
+**sensor foot** lands, so the network learns one strike per stride, and the
+step count is that number × 2. (Counting both feet from one ankle missed
+steps of the far foot and caused false counts.) Steps are only counted while
+the ankle is rotating faster than 40 °/s, so a board lying still counts 0.
+A peak detector is fitted to the same data as a baseline to compare against.
+
+**Distance:** steps × step length. Step length is learned from walks over
+a measured distance and grows with cadence when walks at different paces are
+available.
+
+**Test runs (uncertainty):** step tests (walk and tap) and distance tests
+(walk a marked distance) are saved separately and never used for training.
+Each test is scored with the current model. The page shows each run's
+error, the spread between runs (SD), a 95% confidence interval for the average
+error (Student t), and for steps, the error in every 10-second stretch.
+
 ## Using it
 
 1. Deploy: `python3 tools/deploy.py gait-classifier`, then open
@@ -59,6 +78,28 @@ models.
    more robust.
 3. The models retrain automatically after every recording. **Current gait**
    shows both models' live predictions.
+
+4. **Steps & distance:** record tapped walks (tap the sensor foot), press
+   **Train step counter** (~80 s on the board), then do measured walks for
+   step length. Use sections 3 and 4 to test it; each test shows its error
+   when you finish.
+
+### Using it away from Wi-Fi
+
+The board can join your iPhone's Personal Hotspot. Once, while the board is on
+home Wi-Fi, open Settings → Personal Hotspot on the iPhone (turn on Allow
+Others to Join and Maximize Compatibility), then run:
+
+    python3 tools/add_hotspot.py
+
+Pick the hotspot from the list and type its password. After that, turn on the
+hotspot before powering the board and open **http://172.20.10.12:7000** on
+the iPhone.
+
+iPhone hotspots use 172.20.10.x addresses, which overlapped the app's Docker
+network (172.20.0.0/16), so phone traffic couldn't reach the page. The board
+now has a small placeholder Docker network, `reserve-172-20`, holding
+172.20.0.0/24, so the app gets 172.21.x instead. Don't delete it.
 
 Recordings are saved on the board as
 `data/<activity>/<activity>_<timestamp>.csv` with columns
