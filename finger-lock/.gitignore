@@ -5,3 +5,6 @@ data/
 # laptop training environment and downloaded photos
 training/.venv/
 training/data/
+
+# Python environments
+.venv/
