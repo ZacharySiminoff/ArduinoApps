@@ -8,6 +8,7 @@ you edit that copy. Updates from GitHub never overwrite board_secrets.py.
 # Find the board's IP by running:  python3 deploy.py --cmd "hostname -I"
 HOSTS = [
     "192.168.1.50",     # the board's IP address on your WiFi
+    "172.20.10.12",     # the board on your iPhone hotspot (tools/add_hotspot.py)
     "unoq.local",       # board name + .local (works on many home networks)
 ]
 

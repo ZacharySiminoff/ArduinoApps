@@ -39,8 +39,10 @@ def run(cmd, check=True, timeout=None, quiet=False):
     if not quiet:
         print("$", " ".join(cmd), flush=True)
     try:
-        return subprocess.run(cmd, check=check, timeout=timeout,
-                              capture_output=quiet)
+        # quiet commands never need the keyboard; without this, ssh can swallow
+        # what you type at a later input() prompt
+        return subprocess.run(cmd, check=check, timeout=timeout, capture_output=quiet,
+                              stdin=subprocess.DEVNULL if quiet else None)
     except subprocess.TimeoutExpired:
         if not quiet:
             print(f"  (no answer after {timeout}s, moving on)", flush=True)
@@ -191,7 +193,13 @@ def main():
     # Python environment App Lab builds on the board, so they're skipped.
     # scp overwrites changed files but does NOT delete files you removed
     # locally; delete those on the board by hand.
+    # An app can list more top-level folders/files to skip, one per line, in
+    # a .deployignore file (e.g. laptop-only training code and photos).
     skip = {"__pycache__", "node_modules"}
+    ignore_file = app_dir / ".deployignore"
+    if ignore_file.exists():
+        skip |= {l.strip().strip("/") for l in ignore_file.read_text().splitlines()
+                 if l.strip() and not l.lstrip().startswith("#")}
     items = [str(p) for p in sorted(app_dir.iterdir())
              if not p.name.startswith(".") and p.name not in skip]
     remote(board, f"mkdir -p {remote_app}")

@@ -8,7 +8,8 @@ you edit that copy. Updates from GitHub never overwrite board_secrets.py.
 # Find the board's IP by running:  python3 deploy.py --cmd "hostname -I"
 HOSTS = [
     "10.247.137.62",    # the board's IP address on Tufts WiFi
-    "192.168.0.79",     # the board's IP address on home WiFi
+    "192.168.0.86",     # the board's IP address on home WiFi
+    "172.20.10.12",     # the board on your iPhone hotspot (tools/add_hotspot.py)
     "MyBoard.local",       # board name + .local (works on many home networks)
 ]
 
