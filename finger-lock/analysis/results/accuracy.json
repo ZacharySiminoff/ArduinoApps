@@ -1,0 +1,155 @@
+{
+ "held_out_photos": 474,
+ "held_out_holds": 6,
+ "frame_accuracy_pct": {
+  "as_stored (board path)": 83.12,
+  "jpeg 160x120 q90": 83.12,
+  "jpeg 160x120 q70": 82.28,
+  "jpeg 160x120 q50": 84.39,
+  "jpeg 160x120 q30": 82.28,
+  "jpeg 160x120 q15": 79.75,
+  "jpeg 320x240 q90": 85.23,
+  "jpeg 320x240 q70": 85.23,
+  "jpeg 320x240 q50": 85.02,
+  "jpeg 320x240 q30": 85.23,
+  "jpeg 320x240 q15": 82.7
+ },
+ "answer_changed_vs_board_pct": {
+  "jpeg 160x120 q90": 0.63,
+  "jpeg 160x120 q70": 2.74,
+  "jpeg 160x120 q50": 3.38,
+  "jpeg 160x120 q30": 4.64,
+  "jpeg 160x120 q15": 7.81,
+  "jpeg 320x240 q90": 2.11,
+  "jpeg 320x240 q70": 2.11,
+  "jpeg 320x240 q50": 2.11,
+  "jpeg 320x240 q30": 2.74,
+  "jpeg 320x240 q15": 4.01
+ },
+ "jpeg_kb": {
+  "jpeg 160x120 q90": 5.29,
+  "jpeg 160x120 q70": 2.99,
+  "jpeg 160x120 q50": 2.41,
+  "jpeg 160x120 q30": 1.96,
+  "jpeg 160x120 q15": 1.53,
+  "jpeg 320x240 q90": 10.57,
+  "jpeg 320x240 q70": 6.16,
+  "jpeg 320x240 q50": 4.78,
+  "jpeg 320x240 q30": 3.83,
+  "jpeg 320x240 q15": 2.97
+ },
+ "holds": [
+  {
+   "hold": "0_20261115-025912098",
+   "true": 0,
+   "frames": 31,
+   "frame_acc_pct": 100.0,
+   "digits_accepted": [
+    [
+     0,
+     1.5
+    ]
+   ],
+   "first_digit_correct": true,
+   "wrong_digits": 0,
+   "seconds_to_first_digit": 1.5
+  },
+  {
+   "hold": "1_20261115-022745796",
+   "true": 1,
+   "frames": 91,
+   "frame_acc_pct": 97.8,
+   "digits_accepted": [
+    [
+     1,
+     1.5
+    ],
+    [
+     1,
+     8.0
+    ]
+   ],
+   "first_digit_correct": true,
+   "wrong_digits": 0,
+   "seconds_to_first_digit": 1.5
+  },
+  {
+   "hold": "2_20261115-022813419",
+   "true": 2,
+   "frames": 68,
+   "frame_acc_pct": 100.0,
+   "digits_accepted": [
+    [
+     2,
+     3.0
+    ]
+   ],
+   "first_digit_correct": true,
+   "wrong_digits": 0,
+   "seconds_to_first_digit": 3.0
+  },
+  {
+   "hold": "3_20261115-030038781",
+   "true": 3,
+   "frames": 209,
+   "frame_acc_pct": 63.2,
+   "digits_accepted": [
+    [
+     3,
+     1.5
+    ],
+    [
+     3,
+     5.5
+    ],
+    [
+     3,
+     12.5
+    ]
+   ],
+   "first_digit_correct": true,
+   "wrong_digits": 0,
+   "seconds_to_first_digit": 1.5
+  },
+  {
+   "hold": "4_20261115-023123751",
+   "true": 4,
+   "frames": 60,
+   "frame_acc_pct": 98.3,
+   "digits_accepted": [
+    [
+     4,
+     1.5
+    ],
+    [
+     4,
+     8.75
+    ]
+   ],
+   "first_digit_correct": true,
+   "wrong_digits": 0,
+   "seconds_to_first_digit": 1.5
+  },
+  {
+   "hold": "5_20261115-030342297",
+   "true": 5,
+   "frames": 15,
+   "frame_acc_pct": 100.0,
+   "digits_accepted": [
+    [
+     5,
+     1.5
+    ]
+   ],
+   "first_digit_correct": true,
+   "wrong_digits": 0,
+   "seconds_to_first_digit": 1.5
+  }
+ ],
+ "digit_summary": {
+  "holds": 6,
+  "first_digit_correct": 6,
+  "wrong_digits_accepted": 0,
+  "seconds_of_video": 118.5
+ }
+}

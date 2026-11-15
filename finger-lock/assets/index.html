@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Finger Lock</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>🔐 Finger Lock</h1>
+      <div id="conn" class="pill bad">connecting…</div>
+    </header>
+
+    <main>
+      <section class="card camera-card">
+        <div class="camera">
+          <img id="video" alt="Live camera" />
+          <canvas id="heat" class="heat hidden"></canvas>
+          <div id="cam-badge" class="cam-badge hidden"></div>
+          <div id="rec-badge" class="rec-badge hidden"></div>
+          <div id="countdown" class="countdown hidden"></div>
+          <div id="flash" class="flash"></div>
+        </div>
+        <div class="heat-controls">
+          <button id="btn-heat">🔥 Show what the AI sees</button>
+          <div id="heat-options" class="heat-options hidden">
+            <span class="seg" id="heat-layer">
+              <button data-layer="coarse" class="on" title="Last conv layer: one clean, steady blob">Smooth</button><button data-layer="medium" title="Conv layer 4">Medium</button><button data-layer="fine" title="Conv layer 3: follows edges, flickers">Detailed</button>
+            </span>
+            <label>Explain
+              <select id="heat-target">
+                <option value="">its top guess</option>
+                <option value="0">0</option><option value="1">1</option><option value="2">2</option>
+                <option value="3">3</option><option value="4">4</option><option value="5">5</option>
+              </select>
+            </label>
+            <span class="heat-legend">ignored <span class="heat-scale"></span> used most</span>
+          </div>
+          <div id="heat-info" class="hint hidden">
+            <b>Grad-CAM:</b> the answer <b id="heat-explains">–</b> is traced back through the network's layers to the
+            image. The brighter a spot, the more it pushed the network toward that answer; the less sure the
+            network is of that answer, the fainter the glow. Tap a bar under "What the camera sees" to ask
+            "why would it be that number?"
+          </div>
+        </div>
+        <div id="lock-badge" class="lock-badge">…</div>
+      </section>
+
+      <nav class="tabs">
+        <button class="tab active" data-tab="lock">Lock</button>
+        <button class="tab" data-tab="collect">Collect data</button>
+      </nav>
+
+      <!-- ===================== LOCK ===================== -->
+      <div id="tab-lock" class="tab-page">
+        <div id="warn-model" class="card warn hidden">
+          No trained model yet. Use <b>Collect data</b> to take photos, then train on your laptop
+          (see the bottom of the Collect tab) and deploy again.
+        </div>
+        <div id="warn-code" class="card warn hidden">
+          The code is still the default <b>1 2 3</b>. Change it below while the safe is unlocked.
+        </div>
+
+        <section class="card">
+          <h2>Code</h2>
+          <div id="code-boxes" class="code-boxes"></div>
+          <div id="entry-help" class="hint"></div>
+          <div id="event" class="event"></div>
+        </section>
+
+        <section class="card">
+          <h2>What the camera sees</h2>
+          <div id="probs" class="probs"></div>
+          <div class="hint">A digit is accepted after the same count is held for
+            <span id="hold-s">1.5</span> s with at least <span id="conf-pct">60</span>% confidence.
+            To repeat a digit, drop your hand for a moment first.</div>
+        </section>
+
+        <section class="card">
+          <h2>Controls</h2>
+          <div class="row">
+            <button id="btn-press">Press the button <kbd>Space</kbd></button>
+            <span class="hint">The space bar or this button does the same as the real button: starts (or restarts) a code when locked, locks when unlocked.</span>
+          </div>
+          <form id="code-form" class="row">
+            <input id="code-input" inputmode="numeric" maxlength="3" pattern="[0-5]{3}"
+                   placeholder="new code, e.g. 402" autocomplete="off" />
+            <button type="submit" id="btn-code">Change code</button>
+            <span id="code-hint" class="hint">Only while unlocked. 3 digits, each 0–5.</span>
+          </form>
+        </section>
+      </div>
+
+      <!-- ===================== COLLECT ===================== -->
+      <div id="tab-collect" class="tab-page hidden">
+        <section class="card">
+          <h2>Take photos</h2>
+          <p class="hint">Hold your fingers up to the camera and <b>hold down the matching key, 0–5</b>,
+            on your keyboard (or press and hold a button below). A tap takes one photo; holding takes
+            4 photos a second until you let go.</p>
+          <div id="label-picker" class="label-picker"></div>
+          <div class="row">
+            <span id="collect-state" class="hint"></span>
+            <button id="btn-cancel" class="hidden">Stop</button>
+          </div>
+          <details class="timed">
+            <summary>Timed burst (hands-free, with a 3 s countdown)</summary>
+            <div class="row">
+              <label>Fingers
+                <select id="timed-label">
+                  <option>0</option><option>1</option><option>2</option>
+                  <option>3</option><option>4</option><option>5</option>
+                </select>
+              </label>
+              <label>Photos <input id="burst-size" type="number" min="5" max="200" value="40" /></label>
+              <button id="btn-start" class="primary">Start</button>
+            </div>
+          </details>
+          <ul class="tips">
+            <li><b>Many short holds beat a few long ones.</b> Aim for 8+ holds per count, about 15–25 photos each.
+              Move your hand to a new spot between holds. Every hold adds variety; extra photos within one hold barely do.</li>
+            <li><b>Spread your fingers apart</b> so each one is clearly separate. Fingers touching or hiding behind each
+              other are the most common mistake.</li>
+            <li><b>Keep the whole hand in view</b>, not just fingertips poking in at the edge. Get in position, then press the
+              key, and let go before you move away.</li>
+            <li>For 5, make sure the thumb is visible. For 4, tuck it in.</li>
+            <li>Within a hold, move a little: closer and farther, up and down, tilted. Use both hands and different fingers for the same count.</li>
+            <li>Bright, even light helps: less blur and a smoother video.</li>
+          </ul>
+        </section>
+
+        <section class="card">
+          <h2>Photos so far</h2>
+          <div id="counts" class="counts"></div>
+        </section>
+
+        <section class="card">
+          <h2>Bursts</h2>
+          <div class="hint">Delete a burst if your hand was wrong or out of view.</div>
+          <table class="bursts"><tbody id="burst-rows"></tbody></table>
+        </section>
+
+        <section class="card">
+          <h2>Train on your laptop</h2>
+          <p class="hint">From the <code>ArduinoApps</code> folder on your laptop:</p>
+<pre>finger-lock/training/.venv/bin/python finger-lock/training/get_data.py
+finger-lock/training/.venv/bin/python finger-lock/training/train.py
+python3 tools/deploy.py finger-lock</pre>
+          <div id="model-info" class="hint"></div>
+        </section>
+      </div>
+    </main>
+
+    <script src="libs/socket.io.min.js"></script>
+    <script src="libs/arduino.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

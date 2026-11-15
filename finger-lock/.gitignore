@@ -1,0 +1,7 @@
+# ignore app cache folder
+.cache/
+# photos and lock state on the board
+data/
+# laptop training environment and downloaded photos
+training/.venv/
+training/data/

@@ -1,0 +1,52 @@
+Training started 2026-11-14 22:06  (default settings)
+1839 photos:
+  0 fingers:  233 photos in  4 holds
+  1 fingers:  332 photos in  4 holds
+  2 fingers:  298 photos in  4 holds
+  3 fingers:  358 photos in  3 holds
+  4 fingers:  351 photos in  4 holds
+  5 fingers:  267 photos in  4 holds
+  tip: more separate holds (8+ per count, each in a new position) help far more
+       than more photos per hold. Each hold adds new variety.
+network: 211,270 weights, device: mps
+
+Step 1 of 2: train on 1365 photos, test on 474 photos from 6 held-out holds
+  test run  epoch  10  train loss 0.858  train acc  82.8%   test loss 1.912  test acc  26.8%
+  test run  epoch  20  train loss 0.656  train acc  93.0%   test loss 0.740  test acc  77.0%
+  test run  epoch  30  train loss 0.561  train acc  96.8%   test loss 0.498  test acc  84.0%
+  test run  epoch  40  train loss 0.525  train acc  98.5%   test loss 1.092  test acc  57.4%
+  test run  epoch  50  train loss 0.503  train acc  98.9%   test loss 0.662  test acc  80.4%
+  test run  epoch  60  train loss 0.492  train acc  99.2%   test loss 0.546  test acc  86.5%
+  test run  epoch  70  train loss 0.480  train acc  99.5%   test loss 0.611  test acc  82.1%
+  test run  epoch  80  train loss 0.474  train acc  99.6%   test loss 0.644  test acc  82.5%
+  test run  epoch  90  train loss 0.472  train acc  99.6%   test loss 0.619  test acc  83.1%
+  test run  epoch 100  train loss 0.467  train acc 100.0%   test loss 0.622  test acc  83.1%
+  (42 s)
+
+Test accuracy on unseen holds: 83.1%
+          predicted
+             0    1    2    3    4    5   correct
+  true 0    31    0    0    0    0    0     100%
+  true 1     0   89    1    1    0    0      98%
+  true 2     0    0   68    0    0    0     100%
+  true 3     0    0   11  132   66    0      63%
+  true 4     0    0    0    1   59    0      98%
+  true 5     0    0    0    0    0   15     100%
+Some of the photos it got wrong are in /Users/zacharysiminoff/Documents/Code/ArduinoApps/finger-lock/training/mistakes.jpg. If the label is wrong there
+(e.g. your hand was half out of view), delete that hold on the web page.
+
+Step 2 of 2: train the final model on all 1839 photos
+  final epoch  10  train loss 0.828  train acc  83.3%
+  final epoch  20  train loss 0.636  train acc  92.8%
+  final epoch  30  train loss 0.559  train acc  96.3%
+  final epoch  40  train loss 0.512  train acc  98.0%
+  final epoch  50  train loss 0.511  train acc  97.9%
+  final epoch  60  train loss 0.494  train acc  98.7%
+  final epoch  70  train loss 0.473  train acc  99.6%
+  final epoch  80  train loss 0.467  train acc  99.6%
+  final epoch  90  train loss 0.466  train acc  99.3%
+  final epoch 100  train loss 0.468  train acc  99.4%
+  (55 s)
+
+Saved /Users/zacharysiminoff/Documents/Code/ArduinoApps/finger-lock/python/finger_model.pt
+Now deploy it:  python3 tools/deploy.py finger-lock

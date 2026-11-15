@@ -1,0 +1,17 @@
+# app.yaml: The main configuration file for your Arduino App.
+# This file describes the application's metadata and properties.
+
+# The user-visible name of the application.
+name: Finger Lock
+
+# The icon for the application, can be an emoji or a short string.
+icon: 🔐
+
+description: Camera combination lock. A PyTorch CNN counts the fingers you hold up (0-5); three digits held steady open the lock. Includes a web page for collecting training photos and watching the lock live.
+
+# A list of network ports that the application exposes.
+ports: []
+
+# A list of bricks used by this application.
+bricks:
+  - arduino:web_ui
