@@ -26,8 +26,9 @@ logger = Logger("gait-classifier")
 
 try:
     import step_model
+    import route_guide     # Burden -> Nolop guide, built on the step counter (guide.html)
 except ImportError as e:   # torch not installed yet: the gait classifier still works
-    step_model = None
+    step_model = route_guide = None
     logger.warning(f"Step counter unavailable: {e}")
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -296,6 +297,8 @@ def update_live_steps(window: np.ndarray, new: int, now: float):
     length = step_model.step_length(calibration, cadence)
     live_steps["total"] += added
     live_steps["meters"] += added * length
+    if guide:
+        guide.on_steps(added)
     web_ui.send_message("steps", {"total": live_steps["total"], "meters": live_steps["meters"],
                                   "cadence": cadence * 60, "step_length": length,
                                   "calibrated": calibration.get("calibrated", False)})
@@ -304,6 +307,8 @@ def update_live_steps(window: np.ndarray, new: int, now: float):
 # ---------- web UI ----------
 
 web_ui = WebUI()
+guide = route_guide.RouteGuide(DATA_DIR / "route", web_ui.send_message, logger,
+                               step_ready=lambda: step_counter is not None) if route_guide else None
 
 
 def status() -> dict:
@@ -451,7 +456,15 @@ web_ui.on_message("delete_recording", on_delete_recording)
 web_ui.on_message("settings", on_settings)
 web_ui.on_message("train_steps", on_train_steps)
 web_ui.on_message("reset_steps", on_reset_steps)
-web_ui.on_connect(lambda sid: broadcast_status())
+def on_connect(sid):
+    broadcast_status()
+    if guide:
+        guide.push_status()
+
+
+web_ui.on_connect(on_connect)
+if guide:
+    guide.register(web_ui)
 web_ui.expose_api("GET", "/api/status", status)
 web_ui.expose_api("GET", "/api/download/{name}", lambda name: FileResponse(find_recording(name), filename=name))
 
@@ -471,6 +484,8 @@ def on_imu_sample(ax, ay, az, gx, gy, gz):
             ui_samples.append(s)
         if recording["state"] == "recording" and len(recording["samples"]) < recording["needed"]:
             recording["samples"].append(s)
+    if guide:
+        guide.on_sample(s)
 
 
 def on_imu_status(address):

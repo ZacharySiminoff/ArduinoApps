@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#008184" />
+    <title>Route Guide</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="guide.css" />
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Route guide</h1>
+        <div class="route-name"><span class="from">Burden</span> → <span class="to">Nolop</span></div>
+      </div>
+      <div id="conn" class="pill bad">connecting…</div>
+    </header>
+
+    <main>
+      <section class="card">
+        <div id="not-ready" class="hint hidden">The guide counts steps with the step counter, which isn't trained yet. Train it on the <a href="index.html">Gait Classifier page</a> first.</div>
+        <div id="untrained" class="hint">No guide trained yet. Record an expert walk below.</div>
+        <button id="start-guide" class="big-button" disabled>Guide me to <span class="to">Nolop</span></button>
+        <label class="check"><input id="speak" type="checkbox" checked /> Speak instructions out loud</label>
+        <div id="route-chips" class="chips"></div>
+      </section>
+
+      <section class="card">
+        <h2>Teach the route</h2>
+        <p class="small"><b>1 · Expert walks.</b> Stand at <span class="from">Burden</span> with the sensor on your ankle, press the button, and tap the first instruction as you set off. After that, <b>don't tap on every step</b>; the step counter counts those. Only tap when the instruction changes:</p>
+        <ul class="small how">
+          <li><b>Forward / Upstairs / Downstairs</b>: what to keep doing. Tap when that changes, e.g. Upstairs at the bottom of the stairs, Forward at the top.</li>
+          <li><b>Turn left / Turn right</b>: one tap at the corner, where you'd want to hear it. You don't need to tap Forward afterwards; it carries on with what you were doing.</li>
+          <li><b>At <span class="to">Nolop</span></b> when you arrive. That saves the walk.</li>
+        </ul>
+        <p class="small">Do 3 or more walks, tapping the same instructions in the same places each time. Made a mistake? Cancel, or delete the walk from the list below.</p>
+        <button id="start-demo" class="wide" disabled>Record expert walk</button>
+        <p class="small"><b>2 · DAgger runs.</b> Once it's trained, the guide gives the instructions and you keep tapping the right ones, exactly like an expert walk. It learns what to do when its own timing is off. It retrains after every saved walk (about 20 s).</p>
+        <button id="start-dagger" class="wide" disabled>Start DAgger run</button>
+        <div id="train-status" class="rec-status hidden">
+          <div id="train-text"></div>
+          <div class="bar"><div id="train-bar"></div></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>How well it guides</h2>
+        <div id="report" class="small">Not trained yet.</div>
+      </section>
+
+      <section class="card">
+        <h2>Walks</h2>
+        <div id="runs" class="small">None yet.</div>
+      </section>
+
+      <p class="small footer-link"><a href="index.html">← Gait classifier &amp; step counter</a></p>
+    </main>
+
+    <div id="run" class="overlay run hidden">
+      <div class="run-top">
+        <div id="run-title" class="overlay-title"></div>
+        <div id="run-stats" class="run-stats"></div>
+      </div>
+      <div id="run-warn" class="run-warn hidden"></div>
+      <div id="panel" class="panel">
+        <div id="panel-label" class="panel-label"></div>
+        <div id="panel-icon" class="panel-icon"></div>
+        <div id="panel-text" class="panel-text"></div>
+        <div id="panel-sub" class="panel-sub"></div>
+      </div>
+      <div id="pad" class="pad">
+        <button data-cmd="left"></button>
+        <button data-cmd="forward"></button>
+        <button data-cmd="right"></button>
+        <button data-cmd="up"></button>
+        <button data-cmd="down"></button>
+        <button data-cmd="arrive" class="arrive"></button>
+      </div>
+      <div class="run-buttons">
+        <button id="run-stop" class="hidden">Stop guiding</button>
+        <button id="run-cancel" class="secondary">Cancel</button>
+      </div>
+    </div>
+
+    <div id="done" class="overlay result hidden">
+      <div id="done-icon" class="panel-icon"></div>
+      <div id="done-title" class="overlay-title"></div>
+      <div id="done-body" class="result-body"></div>
+      <button id="done-ok">Done</button>
+    </div>
+
+    <script src="libs/socket.io.min.js"></script>
+    <script src="libs/arduino.js"></script>
+    <script src="guide.js"></script>
+  </body>
+</html>

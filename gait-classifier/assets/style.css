@@ -51,6 +51,7 @@ main {
 
 .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.2); }
 .pill.bad { background: #b00020; }
+a.pill { color: #fff; text-decoration: none; margin-left: auto; margin-right: 8px; }
 
 .hint { color: var(--muted); margin-bottom: 8px; }
 .small { color: var(--muted); font-size: 13px; font-weight: normal; }

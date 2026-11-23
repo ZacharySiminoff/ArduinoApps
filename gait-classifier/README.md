@@ -83,6 +83,119 @@ error (Student t), and for steps, the error in every 10-second stretch.
    **Train step counter** (~80 s on the board), then do measured walks for
    step length. Use sections 3 and 4 to test it; each test shows its error
    when you finish.
+5. **Route guide:** open `http://<board-ip>:7000/guide.html` (or tap
+   **Route guide →** at the top of the main page). See below.
+
+## Route guide: Burden → Nolop
+
+A phone page (`guide.html`) that learns to guide someone from Burden to
+Nolop by imitating you. It is built on the step counter: the guide's only
+input is the counted steps, never raw IMU data. The step counter must be
+trained first.
+
+### Using it
+
+1. **Expert walks.** Stand at Burden, press **Record expert walk**, and tap
+   the first instruction as you set off. Don't tap on every step (the step
+   counter counts those); tap only where the instruction changes:
+   - **Forward / Upstairs / Downstairs** say what to keep doing. Tap one when
+     that changes, e.g. Upstairs at the bottom of a staircase, Forward at
+     the top. Tapping the one you're already doing does nothing.
+   - **Turn left / Turn right** are one tap at the corner, where a guide
+     should say it. Afterwards you carry on as before (forward, or upstairs
+     if the turn is on a stair landing), so there's no need to tap Forward.
+     Tapping the same turn twice within 1.5 s counts once.
+   - **At Nolop** when you arrive, which saves the walk.
+
+   Do at least 3 walks with the same instructions in the same places. The
+   guide retrains (~20 s) after every saved walk. To see how well it guides,
+   press **Score it on held-out walks** on the page. That retrains once per
+   walk, so it takes a minute or two and keeps the board busy; don't do it
+   during a walk.
+2. **DAgger runs.** Press **Start DAgger run** and tap the first instruction.
+   From then on the *guide* gives the instructions (on screen and spoken),
+   and you keep tapping the right ones exactly as on an expert walk. "You
+   say:" shows when you and the guide disagree. The run is added to the
+   training data. Each walk in the list shows how often the guide agreed
+   with you.
+3. **Guide me.** Press **Guide me to Nolop** at Burden and follow the
+   spoken instructions. Nothing is saved. It stops by itself when it
+   says you've arrived.
+
+Keep the phone's screen on during a run. **Use the phone's hotspot for
+walks** (`http://172.20.10.12:7000/guide.html`, set up as described
+below). On campus Wi-Fi the board on your ankle and the phone move
+between access points while you walk, and the connection stalled for up
+to ~20 s at a time. That made the page feel slow, and the guide's spoken
+instructions would arrive late. On the hotspot they stay a meter apart.
+Taps carry the phone's own time, so a tap that reaches the board late is
+still put back where you made it when the walk is saved. The run screen
+warns you when the board has gone quiet.
+
+### How it works (`python/route_policy.py`, `python/route_guide.py`)
+
+- **The route** is the sequence of instructions you tapped, for example
+  forward › left › upstairs › forward › right › … › arrived. Turns are
+  shown for 3 s and spoken, then the screen goes back to what you should
+  be doing. It comes straight from
+  your expert walks; if they disagree, the most common sequence wins, and
+  walks that don't match are listed as "left out".
+- **The state**, updated at every counted step: how many instructions have
+  been given, steps since the current one was given, and total steps since
+  Burden.
+- **The policy** is a small PyTorch network (2 × 64 units) that outputs the
+  probability that you would give the next instruction now. Over 0.5, the
+  guide gives it. On expert walks every counted step is one training
+  example (behaviour cloning).
+- **DAgger:** in a DAgger run the guide's own timing drives the state, so it
+  visits states your walks never produce, such as running a few steps late.
+  At each step the label is "advance" if you are further along the route
+  than the guide, otherwise "wait". These examples are added to all earlier
+  ones and the network is retrained.
+
+Why it only decides *when*, not *which* instruction: a first version let the
+network pick any instruction at every step. In simulated walks, DAgger made
+that version worse (correct steps fell from 88% to 69%) because it learned to
+take instructions back and repeat them: from step counts alone, "the guide
+was early" looks the same as "the corner is here". Walking a fixed sequence,
+the guide can be early or late but can't flicker, skip, or go backwards.
+
+**What DAgger fixed in simulation:** with plain cloning, "advance" is a
+rare label, so the guide tends to move on a few steps late, and it got later
+as more walks were added. DAgger runs label exactly those overdue states. In
+simulated walks with 3% walk-to-walk variation in step count, three extra
+DAgger runs left 64% of instructions on time (±3 steps), against 52% after
+three extra expert walks. With 6% variation the figures were 43% and 38%.
+The limit is the step counter itself: if your step count for the same
+stretch varies by 5% between walks, no step-only guide can place a corner
+200 steps in more precisely than about ±10 steps.
+
+**Scores on the page:** each saved walk is held out in turn. The guide is
+trained on the others, guides through the held-out walk's steps on its own,
+and is compared with your taps: instructions on time (±3 steps), average
+timing (early or late), and instructions that were more than 15 steps off
+or never given. A
+"step timetable" baseline is scored the same way. It switches at the step
+counts of your median walk, with no learning.
+
+**Files:** walks are saved on the board as `data/route/<demo|dagger>_<time>.csv`
+(raw IMU plus a `tap` column holding the instruction number + 1) and a
+`.json` with the per-step states and labels the policy trains on. The policy
+is `data/route/policy.pt`.
+
+Walks saved before turns became one-off taps (when Forward was tapped
+again after every turn) are converted automatically when loaded.
+
+**Limitations:**
+- Stairs are counted by the step counter, which was trained on level
+  walking, so stair counts may be off. That is consistent between walks,
+  so the guide learns it, but it will be noisier there.
+- Every instruction change waits for a counted step, which arrives about
+  1 s late (the step counter's look-ahead). The guide learns your tap
+  timing from that same delayed count, so this mostly cancels out.
+- If you stop walking, the guide stops too, because nothing changes
+  without a step.
+- It can't tell if the walker went the wrong way. It only knows steps.
 
 ### Using it away from Wi-Fi
 
