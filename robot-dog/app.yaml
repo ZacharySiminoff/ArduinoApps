@@ -1,0 +1,13 @@
+# app.yaml: The main configuration file for your Arduino App.
+
+name: Robot Dog
+
+icon: 🐕
+
+description: "Differential-drive robot dog. Bring-up page - motors with MCU watchdog, IMU heading and spin trick, camera person detection."
+
+ports: []
+
+bricks:
+  - arduino:web_ui
+  - arduino:object_detection

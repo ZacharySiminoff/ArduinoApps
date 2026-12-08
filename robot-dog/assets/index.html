@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Robot Dog</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>🐕 Robot Dog</h1>
+      <div id="conn" class="pill bad">connecting…</div>
+    </header>
+
+    <main>
+      <section class="card">
+        <div class="row">
+          <button id="arm" class="arm">Arm motors</button>
+          <span id="armed" class="pill bad">disarmed</span>
+          <span id="mcu" class="pill">MCU ?</span>
+        </div>
+        <label class="speed">Speed <input id="speed" type="range" min="10" max="100" value="40" /> <span id="speed-val">40%</span></label>
+        <div id="error" class="error"></div>
+        <p class="hint">Hold a button to drive; let go to stop. Keyboard: arrow keys drive, space = stop.
+          Motors stop on their own if this page goes quiet for 0.3 s.</p>
+      </section>
+
+      <section class="card">
+        <h2>Camera</h2>
+        <div class="cam">
+          <img id="video" alt="camera" />
+          <canvas id="boxes"></canvas>
+        </div>
+        <div class="row">
+          <span id="vision" class="pill">camera ?</span>
+          <span class="hint" id="vision-stats"></span>
+        </div>
+        <div class="hint" id="target-info">no person</div>
+        <div id="vision-error" class="error"></div>
+      </section>
+
+      <section class="card">
+        <h2>Person skills (camera + IMU)</h2>
+        <div class="grid3">
+          <button class="visual" data-skill="find">🔍 Find person</button>
+          <button class="visual" data-skill="approach">🐾 Approach</button>
+          <button class="visual" data-skill="follow" data-seconds="10">🐕 Follow 10 s</button>
+        </div>
+        <label class="speed">Stop when person is <input id="standoff" type="range" min="30" max="90" value="80" /> <span id="standoff-val">80%</span> of frame height</label>
+        <p class="hint">Watch the live “height” of your box above while standing where the dog should stop, then set the slider to that.
+          Find turns left in 30° steps (no driving). Approach/Follow only drive forward when facing you, never reverse, and stop if the camera goes stale or loses you.</p>
+      </section>
+
+      <section class="card skill-card">
+        <div id="skill-info" class="skill-info">no trick yet</div>
+      </section>
+
+      <section class="card">
+        <h2>IMU heading</h2>
+        <div class="imu">
+          <div class="dial"><div id="needle" class="needle"></div></div>
+          <div>
+            <div class="yaw"><span id="yaw">–</span>°</div>
+            <div class="hint">rate <span id="rate">–</span> °/s · turns <span id="turns">–</span></div>
+            <div class="row"><span id="imu-state" class="pill">IMU ?</span></div>
+            <div class="row">
+              <button id="imu-zero">Zero heading</button>
+              <button id="imu-cal">Recalibrate (keep still 2 s)</button>
+            </div>
+          </div>
+        </div>
+        <p class="hint">Left turn (counter-clockwise from above) is positive. Heading keeps counting past 360°.</p>
+      </section>
+
+      <section class="card">
+        <h2>Spin trick (IMU-guided)</h2>
+        <div class="grid2">
+          <button class="spin" data-dir="left" data-turns="1">↺ Spin left ×1</button>
+          <button class="spin" data-dir="right" data-turns="1">↻ Spin right ×1</button>
+          <button class="spin" data-dir="left" data-turns="2">↺ Spin left ×2</button>
+          <button class="spin" data-dir="right" data-turns="2">↻ Spin right ×2</button>
+        </div>
+        <p class="hint">STOP, disarm, or any drive button cancels a trick.</p>
+      </section>
+
+      <section class="card">
+        <h2>Single wheel (check direction)</h2>
+        <div class="grid2">
+          <button class="hold" data-l="1" data-r="0">Left forward</button>
+          <button class="hold" data-l="0" data-r="1">Right forward</button>
+          <button class="hold" data-l="-1" data-r="0">Left back</button>
+          <button class="hold" data-l="0" data-r="-1">Right back</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Drive</h2>
+        <div class="pad">
+          <span></span><button class="hold" data-l="1" data-r="1" data-key="ArrowUp">▲<br />forward</button><span></span>
+          <button class="hold" data-l="-1" data-r="1" data-key="ArrowLeft">◀<br />spin left</button>
+          <button id="stop" class="stop">STOP</button>
+          <button class="hold" data-l="1" data-r="-1" data-key="ArrowRight">▶<br />spin right</button>
+          <span></span><button class="hold" data-l="-1" data-r="-1" data-key="ArrowDown">▼<br />back</button><span></span>
+        </div>
+        <div id="now" class="hint">setpoint: L 0.00 R 0.00</div>
+      </section>
+    </main>
+
+    <script src="libs/socket.io.min.js"></script>
+    <script src="libs/arduino.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
