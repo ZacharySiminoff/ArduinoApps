@@ -52,7 +52,18 @@
       </section>
 
       <section class="card skill-card">
+        <div class="row"><span id="mode" class="pill">mode ?</span><span id="mqtt" class="pill">MQTT ?</span></div>
         <div id="skill-info" class="skill-info">no trick yet</div>
+      </section>
+
+      <section class="card">
+        <h2>Command</h2>
+        <form id="cmd-form" class="row">
+          <input id="cmd" class="cmd" placeholder="e.g. find a person, approach them, spin once and tell me you're done" maxlength="512" />
+          <button type="submit">Send</button>
+        </form>
+        <p class="hint">Same path as MQTT. Remote: publish text to <code id="cmd-topic">ME193/q/…/cmd</code>; results on <code>…/response</code>, status on <code>…/status</code>, stop on <code>…/stop</code> (or send “stop”). A remote stop disarms; re-arm here.</p>
+        <ul id="events" class="events"></ul>
       </section>
 
       <section class="card">

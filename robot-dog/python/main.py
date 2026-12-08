@@ -1,19 +1,21 @@
-"""Robot dog bring-up app: motors, IMU, camera, and the first skills.
+"""Robot dog: motors, IMU, camera, skills, and MQTT commands.
 
-Motion sources, highest priority first:
-  1. STOP / disarm / MCU reset: always zero, cancels any skill.
-  2. Manual drive from the web page (hold-to-drive); cancels a running skill.
-  3. A skill (spin / find / approach / follow) producing (forward, turn).
+Motion priority, highest first:
+  1. STOP / disarm / MCU reset: always zero, cancels the plan.
+     A remote stop (MQTT) also disarms; only the local web page can re-arm.
+  2. Manual drive from the web page (hold-to-drive); cancels a running plan.
+  3. The scheduler's active plan step (spin / find / approach / follow / ...).
 
-The loop below sends the wheel setpoint to the microcontroller at 20 Hz.
-If the page goes quiet for DRIVE_TIMEOUT the manual setpoint drops to zero;
-if Python itself stalls, the sketch's own 300 ms watchdog stops the motors.
+Commands (MQTT cmd topic, or the web page's command box) are turned into a
+plan by the planner in a worker thread, validated (plan.py), then run step by
+step by the scheduler. Status is published once a second and on changes.
 
-The sketch streams IMU telemetry (continuous yaw, left turn positive) at
-20 Hz. A short yaw history lets each camera frame be tagged with the heading
-the dog had when the frame was captured (see visual.py for why).
+The loop sends the wheel setpoint to the microcontroller at 20 Hz; the
+sketch's own 300 ms watchdog stops the motors if Python stalls.
 """
 import bisect
+import json
+import queue
 import threading
 import time
 from collections import deque
@@ -21,52 +23,73 @@ from collections import deque
 from arduino.app_bricks.web_ui import WebUI
 from arduino.app_utils import App, Bridge, Logger
 
-from spin import Spin
+from mqtt_io import MqttLink
+from plan import PlanError, make_topic_check, validate_plan
+from rules_planner import plan_command
+from scheduler import Scheduler
+from steps import World
 from vision import Tracker, VisionWorker
-from visual import Approach, Find, Follow, VisionObs, VisualConfig
+from visual import VisionObs, VisualConfig
 
 logger = Logger("robot-dog")
 
-# ---- motor config ----
-LEFT_INVERT = False      # set True if "left forward" spins the left wheel backwards
+# ---- config ----
+NAME = "Zachary"           # course topic name: ME193/q/<NAME>/...
+LEFT_INVERT = False
 RIGHT_INVERT = False
-MAX_DUTY = 200           # the sketch also caps at 200/255
-SEND_HZ = 20             # setpoint refresh rate (sketch watchdog is 300 ms)
-DRIVE_TIMEOUT = 0.25     # zero the manual setpoint if the page stops sending this long
-TELEMETRY_STALE = 0.3    # IMU data older than this is not trusted
+MAX_DUTY = 200             # the sketch also caps at 200/255
+SEND_HZ = 20               # setpoint refresh rate (sketch watchdog is 300 ms)
+DRIVE_TIMEOUT = 0.25       # zero the manual setpoint if the page stops sending this long
+TELEMETRY_STALE = 0.3      # IMU data older than this is not trusted
 IMU_STATES = {0: "no sensor", 1: "calibrating", 2: "ok"}
 VISION_STALE = VisualConfig.stale_s
 YAW_HISTORY_S = 3.0
+STATUS_PERIOD = 1.0        # MQTT status publish period
 
 lock = threading.Lock()
 state = {
     "armed": False,
-    "left": 0.0,          # wheel effort, -1..1
-    "right": 0.0,
+    "stopped": False,      # latched by a remote stop until local re-arm
+    "manual": (0.0, 0.0),  # web hold-to-drive (left, right)
     "last_request": 0.0,
+    "out": (0.0, 0.0),     # last wheel setpoint sent
     "mcu_ok": False,
     "error": None,
-    "yaw_deg": None,      # continuous, degrees, left turn +; relative to boot / last zero
+    "yaw_deg": None,
     "yaw_rate_dps": None,
     "imu_state": 0,
-    "mcu_armed": False,
     "telemetry_at": 0.0,
-    "skill": None,        # active or last skill (Spin / Find / Approach / Follow)
-    "obs": None,          # latest VisionObs
-    "standoff": VisualConfig.desired_height,   # person box height to stop at
+    "obs": None,
+    "standoff": VisualConfig.desired_height,
     "reset_tracker": False,
 }
-yaw_hist = deque()        # (monotonic time, yaw) for the last YAW_HISTORY_S
+yaw_hist = deque()
+plan_results = queue.Queue()
+history = deque(maxlen=12)   # recent command events, for the web page
 
 web_ui = WebUI()
+mqtt = MqttLink(NAME, logger)
+topic_check = make_topic_check([mqtt.topic_cmd, mqtt.topic_stop])
 
+
+def respond(ev):
+    """Command lifecycle events: MQTT response topic + web page."""
+    history.appendleft({**ev, "t": time.strftime("%H:%M:%S")})
+    mqtt.publish_json(mqtt.topic_response, ev)
+    web_ui.send_message("event", ev)
+
+
+scheduler = Scheduler(mqtt.publish, respond, mqtt.topic_response, logger)
+
+
+# ---------- helpers ----------
 
 def clamp(x, lo=-1.0, hi=1.0):
     try:
         x = float(x)
     except (TypeError, ValueError):
         return 0.0
-    if x != x:  # NaN
+    if x != x:
         return 0.0
     return max(lo, min(hi, x))
 
@@ -77,19 +100,16 @@ def to_duty(effort, invert):
 
 
 def mix(forward, turn):
-    """(forward, turn left +) -> (left, right) wheel effort, scaled to fit -1..1."""
     left, right = forward - turn, forward + turn
     m = max(1.0, abs(left), abs(right))
     return left / m, right / m
 
 
 def imu_fresh(now):
-    """Call with lock held."""
     return now - state["telemetry_at"] < TELEMETRY_STALE and state["imu_state"] == 2
 
 
 def yaw_at(t):
-    """Yaw at monotonic time t from the history (None if not covered). Lock held."""
     if not yaw_hist or t < yaw_hist[0][0] or t > yaw_hist[-1][0] + TELEMETRY_STALE:
         return None
     times = [p[0] for p in yaw_hist]
@@ -102,48 +122,50 @@ def yaw_at(t):
     return y0 + (y1 - y0) * (t - t0) / (t1 - t0) if t1 > t0 else y1
 
 
-def skill_progress(sk):
-    if sk is None:
-        return None
-    if isinstance(sk, Spin):
-        p = sk.progress(state["yaw_deg"])
-        p["skill"] = "spin"
-        return p
-    return sk.progress()
+def world(now):
+    """Snapshot for the scheduler. Lock held."""
+    ok = imu_fresh(now)
+    sh = state["standoff"]
+    return World(yaw=state["yaw_deg"] if ok else None, rate=state["yaw_rate_dps"] if ok else None,
+                 imu_ok=ok, obs=state["obs"], vision_stale_s=VISION_STALE,
+                 cfg=VisualConfig(desired_height=sh, too_close_height=min(0.98, sh + 0.12)))
 
 
 def status():
     now = time.monotonic()
     with lock:
-        s = {k: state[k] for k in ("armed", "left", "right", "mcu_ok", "error", "standoff")}
+        s = {k: state[k] for k in ("armed", "stopped", "mcu_ok", "error", "standoff")}
+        s["left"], s["right"] = state["out"]
         fresh = now - state["telemetry_at"] < TELEMETRY_STALE
-        s["telemetry_ok"] = fresh
         s["imu"] = IMU_STATES.get(state["imu_state"], "?") if fresh else "stale"
         s["imu_ok"] = fresh and state["imu_state"] == 2
         s["yaw_deg"] = state["yaw_deg"] if s["imu_ok"] else None
         s["yaw_rate_dps"] = state["yaw_rate_dps"] if s["imu_ok"] else None
-        s["skill"] = skill_progress(state["skill"])
+        s["mode"] = scheduler.mode(state["armed"], state["stopped"])
+        s.update(scheduler.status())
+        obs = state["obs"]
     snap = vision.snapshot()
     s["vision_ok"] = snap is not None and snap.age < VISION_STALE
     s["vision_error"] = vision.error
     s["vision_fps"] = round(vision.fps, 2)
-    s["vision_detect_ms"] = None if vision.detect_ms is None else round(vision.detect_ms)
-    s["vision_age_ms"] = None if snap is None else round(snap.age * 1000)
+    s["person_visible"] = bool(s["vision_ok"] and obs and obs.target)
+    s["mqtt"] = {"connected": mqtt.connected, "cmd_topic": mqtt.topic_cmd, "received": mqtt.received}
     return s
 
 
-def cancel_skill(reason):
-    """Stop any running skill and zero motion. Call with lock held."""
-    sk = state["skill"]
-    if sk and not sk.done:
-        now = time.monotonic()
-        if isinstance(sk, Spin):
-            sk.cancel(reason, state["yaw_deg"], now)
-        else:
-            sk.cancel(reason, now)
-        logger.info(f"skill cancelled: {reason}")
-    state["left"] = state["right"] = 0.0
+def mqtt_status():
+    """Compact status for the MQTT status topic (actual values only)."""
+    s = status()
+    yaw = s["yaw_deg"]
+    return {"online": True, "armed": s["armed"], "mode": s["mode"], "command_id": s["command_id"],
+            "command": s["command"], "skill": s["skill"], "step": s["step"], "total_steps": s["total_steps"],
+            "yaw_deg": None if yaw is None else round((yaw + 180) % 360 - 180, 1),
+            "yaw_total_deg": None if yaw is None else round(yaw, 1),
+            "vision_ok": s["vision_ok"], "person_visible": s["person_visible"],
+            "last_result": s["last_result"], "last_error": s["error"]}
 
+
+# ---------- MCU ----------
 
 def on_telemetry(yaw_deg, yaw_rate_dps, imu_state, mcu_armed):
     now = time.monotonic()
@@ -151,7 +173,6 @@ def on_telemetry(yaw_deg, yaw_rate_dps, imu_state, mcu_armed):
         state["yaw_deg"] = float(yaw_deg)
         state["yaw_rate_dps"] = float(yaw_rate_dps)
         state["imu_state"] = int(imu_state)
-        state["mcu_armed"] = bool(mcu_armed)
         state["telemetry_at"] = now
         if int(imu_state) == 2:
             yaw_hist.append((now, float(yaw_deg)))
@@ -160,25 +181,24 @@ def on_telemetry(yaw_deg, yaw_rate_dps, imu_state, mcu_armed):
         while yaw_hist and now - yaw_hist[0][0] > YAW_HISTORY_S:
             yaw_hist.popleft()
         if state["armed"] and not mcu_armed:   # sketch was reset: never resume motion
-            cancel_skill("mcu_disarmed")
             state["armed"] = False
             state["error"] = "MCU reset or disarmed itself"
+            scheduler.cancel("mcu_disarmed", world(now), now)
 
 
-def broadcast():
-    web_ui.send_message("status", status())
-
-
-def set_armed(on):
+def set_armed(on, reason="disarmed"):
     try:
+        now = time.monotonic()
         with lock:
-            cancel_skill("disarmed")
+            scheduler.cancel(reason, world(now), now)
+            state["manual"] = (0.0, 0.0)
         result = Bridge.call("arm", 1 if on else 0)
         with lock:
             state["armed"] = bool(result)
-            state["left"] = state["right"] = 0.0
             state["mcu_ok"] = True
             state["error"] = None
+            if result:
+                state["stopped"] = False     # only a local arm clears a remote stop
         logger.info(f"armed={bool(result)}")
     except Exception as e:
         with lock:
@@ -189,28 +209,118 @@ def set_armed(on):
     broadcast()
 
 
+def remote_stop():
+    logger.info("remote STOP")
+    with lock:
+        state["stopped"] = True
+    set_armed(False, reason="stop")
+    try:
+        Bridge.call("stop")
+    except Exception as e:
+        logger.warning(f"stop failed: {e}")
+    mqtt.publish_json(mqtt.topic_response, {"result": "stopped",
+                                            "message": "Stopped and disarmed. Re-arm locally to move again."})
+
+
+# ---------- commands ----------
+
+def submit_text(text, source):
+    """Queue natural-language text for planning (MQTT or web)."""
+    now = time.monotonic()
+    with lock:
+        if text.strip().lower() in ("status", "/status", "status?"):
+            mqtt.publish_json(mqtt.topic_status, mqtt_status_unlocked())
+            return
+        if scheduler.busy:
+            cid = scheduler.new_id()
+            scheduler.reject(cid, text, "busy", current=scheduler.status().get("command"))
+            return
+        cid = scheduler.begin_planning(text, source)
+
+    def work():
+        t0 = time.monotonic()
+        try:
+            result = plan_command(text)
+        except Exception as e:  # noqa: BLE001
+            result = e
+        plan_results.put((cid, text, result, time.monotonic() - t0))
+    threading.Thread(target=work, name=f"plan-{cid}", daemon=True).start()
+    logger.info(f"planning command {cid} from {source}: {text!r} ({now:.1f})")
+
+
+def mqtt_status_unlocked():
+    # status() takes the lock itself; called from submit_text under lock -> build minimal
+    return {"online": True, "armed": state["armed"],
+            "mode": scheduler.mode(state["armed"], state["stopped"]), **scheduler.status()}
+
+
+def handle_plan_result(cid, text, result, secs, now):
+    """Main loop, lock held."""
+    if not scheduler.planning or scheduler.planning["id"] != cid:
+        return   # cancelled while planning: drop it
+    p = scheduler.end_planning()
+    if isinstance(result, Exception):
+        scheduler.reject(cid, text, f"planner error: {result}")
+        return
+    try:
+        steps, reason = validate_plan(result, topic_check)
+    except PlanError as e:
+        scheduler.reject(cid, text, f"invalid plan: {e}", raw_plan=result)
+        return
+    if not steps:
+        msg = ("Sorry, I can't do that." if reason == "unsupported"
+               else "I didn't understand. Could you say that differently?")
+        scheduler.reject(cid, text, reason, message=msg)
+        return
+    scheduler.start(cid, text, steps, world(now), now, state["armed"] and not state["stopped"],
+                    source=p["source"])
+
+
+def run_local_plan(steps, label):
+    """Web page skill buttons: a validated one-step plan, no planner."""
+    now = time.monotonic()
+    with lock:
+        cid = scheduler.new_id()
+        try:
+            steps, _ = validate_plan({"steps": steps}, topic_check)
+        except PlanError as e:
+            scheduler.reject(cid, label, f"invalid: {e}")
+            return
+        if any(s["skill"] == "find" for s in steps):   # pick the best person afresh
+            state["reset_tracker"] = True
+        scheduler.start(cid, label, steps, world(now), now, state["armed"] and not state["stopped"],
+                        source="web")
+
+
+# ---------- web page ----------
+
+def broadcast():
+    web_ui.send_message("status", status())
+
+
 def on_arm(sid, data):
-    on = bool(data.get("on")) if isinstance(data, dict) else False
-    set_armed(on)
+    set_armed(bool(data.get("on")) if isinstance(data, dict) else False)
 
 
 def on_drive(sid, data):
     if not isinstance(data, dict):
         return
+    now = time.monotonic()
     with lock:
-        if state["skill"] and not state["skill"].done:
-            if data.get("left") or data.get("right"):
-                cancel_skill("manual_drive")   # touching the controls overrides a skill
-            else:
+        moving = bool(data.get("left") or data.get("right"))
+        if scheduler.cmd is not None:
+            if not moving:
                 return
-        state["left"] = clamp(data.get("left"))
-        state["right"] = clamp(data.get("right"))
-        state["last_request"] = time.monotonic()
+            scheduler.cancel("manual_drive", world(now), now)   # touching the controls wins
+        state["manual"] = (clamp(data.get("left")), clamp(data.get("right")))
+        state["last_request"] = now
 
 
 def on_stop(sid, data=None):
+    now = time.monotonic()
     with lock:
-        cancel_skill("stop")
+        scheduler.cancel("stop", world(now), now)
+        state["manual"] = (0.0, 0.0)
     try:
         Bridge.call("stop")
     except Exception as e:
@@ -224,7 +334,7 @@ def on_imu(sid, data):
         if action == "zero":
             Bridge.call("imu_zero")
             with lock:
-                yaw_hist.clear()   # heading jumped: old frame tags are meaningless
+                yaw_hist.clear()
         elif action == "calibrate":
             Bridge.call("imu_calibrate")
     except Exception as e:
@@ -237,67 +347,48 @@ def on_standoff(sid, data):
             state["standoff"] = clamp(data.get("height"), 0.3, 0.9)
 
 
-def start_skill(make, name):
-    """Validate preconditions and start a skill. `make(now, yaw, cfg)` builds it."""
-    now = time.monotonic()
-    with lock:
-        if not state["armed"]:
-            state["error"] = "arm the motors first"
-            return
-        if state["skill"] and not state["skill"].done:
-            state["error"] = "busy: STOP the current skill first"
-            return
-        if not imu_fresh(now):
-            state["error"] = "IMU not ready"
-            return
-        sh = state["standoff"]
-        cfg = VisualConfig(desired_height=sh, too_close_height=min(0.98, sh + 0.12))
-        try:
-            state["skill"] = make(now, state["yaw_deg"], cfg)
-        except (TypeError, ValueError) as e:
-            state["error"] = f"bad {name}: {e}"
-            return
-        state["left"] = state["right"] = 0.0
-        state["error"] = None
-    logger.info(f"start {name}")
-
-
 def on_spin(sid, data):
     if isinstance(data, dict):
-        start_skill(lambda now, yaw, cfg: Spin(data.get("direction"), float(data.get("turns", 1)), yaw, now),
-                    "spin")
+        run_local_plan([{"skill": "spin", "direction": data.get("direction"), "turns": data.get("turns")}],
+                       f"[web] spin {data.get('direction')} x{data.get('turns')}")
 
 
 def on_visual(sid, data):
     if not isinstance(data, dict):
         return
-    kind = data.get("skill")
-    if kind == "find":
-        with lock:
-            state["reset_tracker"] = True      # pick the best person afresh
-        start_skill(lambda now, yaw, cfg: Find(now, yaw, cfg), "find")
-    elif kind == "approach":
-        start_skill(lambda now, yaw, cfg: Approach(now, cfg), "approach")
-    elif kind == "follow":
-        start_skill(lambda now, yaw, cfg: Follow(float(data.get("seconds", 10)), now, cfg), "follow")
+    k = data.get("skill")
+    if k == "follow":
+        steps = [{"skill": "follow", "target": "person", "seconds": data.get("seconds", 10)}]
+    elif k in ("find", "approach"):
+        steps = [{"skill": k, "target": "person"}]
+    else:
+        return
+    run_local_plan(steps, f"[web] {k}")
 
+
+def on_command(sid, data):
+    text = data.get("text", "") if isinstance(data, dict) else ""
+    text = str(text)[:512].strip()
+    if text:
+        submit_text(text, "web")
+
+
+# ---------- vision ----------
 
 tracker = Tracker("person")
 
 
 def on_snapshot(snap):
-    """Runs in the vision thread after every detected frame."""
     with lock:
         if state["reset_tracker"]:
             state["reset_tracker"] = False
             tracker.reset()
     target = tracker.update(snap.detections, snap.captured_at)
     with lock:
-        state["obs"] = VisionObs(snap.captured_at, dict(target) if target else None,
-                                 tracker.ambiguous, yaw_at(snap.captured_at))
+        state["obs"] = VisionObs(snap.captured_at, dict(target) if target else None, tracker.ambiguous,
+                                 yaw_at(snap.captured_at), tuple(d["label"] for d in snap.detections))
     web_ui.send_message("vision", {
         "jpg": snap.preview_jpg,
-        "w": snap.width, "h": snap.height,
         "dets": [{"label": d["label"], "conf": round(d["conf"], 3),
                   "box": [round(v, 4) for v in d["box"]]} for d in snap.detections],
         "target": None if target is None else {
@@ -320,57 +411,70 @@ web_ui.on_message("stop", on_stop)
 web_ui.on_message("spin", on_spin)
 web_ui.on_message("visual", on_visual)
 web_ui.on_message("standoff", on_standoff)
-web_ui.on_connect(lambda sid: broadcast())
+web_ui.on_message("command", on_command)
+web_ui.on_connect(lambda sid: (broadcast(), web_ui.send_message("history", list(history))))
 web_ui.expose_api("GET", "/api/status", status)
 
-# Make sure the motors start disarmed even if the sketch kept running.
-set_armed(False)
+set_armed(False)       # motors start disarmed even if the sketch kept running
 vision.start()
+mqtt.start()
 
 last_broadcast = 0.0
-
-
-def step_skill(now):
-    """Run the active skill one tick and set the wheel setpoint. Lock held."""
-    sk = state["skill"]
-    ok = imu_fresh(now)
-    if isinstance(sk, Spin):
-        turn = sk.update(state["yaw_deg"], state["yaw_rate_dps"], now, imu_ok=ok)
-        fwd = 0.0
-    else:
-        fwd, turn = sk.update(now, state["yaw_deg"], state["yaw_rate_dps"], ok, state["obs"])
-    state["left"], state["right"] = mix(fwd, turn)
-    if sk.done:
-        state["left"] = state["right"] = 0.0
-        logger.info(f"skill done: {skill_progress(sk)}")
+last_status_pub = 0.0
+last_mode = None
 
 
 def loop():
-    global last_broadcast
+    global last_broadcast, last_status_pub, last_mode
     now = time.monotonic()
-    with lock:
-        armed = state["armed"]
-        sk = state["skill"]
-        if sk and not sk.done:
-            step_skill(now)
-        elif now - state["last_request"] > DRIVE_TIMEOUT:
-            state["left"] = state["right"] = 0.0
-        left, right = state["left"], state["right"]
 
-    if armed:
+    if mqtt.stop_requested.is_set():
+        mqtt.stop_requested.clear()
+        remote_stop()
+
+    while True:
         try:
-            applied = Bridge.call("set_drive", to_duty(left, LEFT_INVERT), to_duty(right, RIGHT_INVERT))
+            text = mqtt.inbox.get_nowait()
+        except queue.Empty:
+            break
+        submit_text(text, "mqtt")
+
+    with lock:
+        while True:
+            try:
+                handle_plan_result(*plan_results.get_nowait(), now)
+            except queue.Empty:
+                break
+        armed = state["armed"] and not state["stopped"]
+        if scheduler.cmd is not None:
+            fwd, turn = scheduler.tick(world(now), now, armed)
+            out = mix(fwd, turn)
+        elif now - state["last_request"] <= DRIVE_TIMEOUT:
+            out = state["manual"]
+        else:
+            out = (0.0, 0.0)
+        if not armed:
+            out = (0.0, 0.0)
+        state["out"] = out
+        mode = scheduler.mode(state["armed"], state["stopped"])
+
+    if state["armed"]:
+        try:
+            applied = Bridge.call("set_drive", to_duty(out[0], LEFT_INVERT), to_duty(out[1], RIGHT_INVERT))
             with lock:
                 state["mcu_ok"] = True
-                if not applied:  # sketch reset or was disarmed behind our back
-                    cancel_skill("mcu_disarmed")
+                if not applied:
                     state["armed"] = False
                     state["error"] = "MCU reports disarmed"
+                    scheduler.cancel("mcu_disarmed", world(now), now)
         except Exception as e:
             with lock:
                 state["mcu_ok"] = False
                 state["error"] = f"set_drive failed: {e}"
 
+    if mode != last_mode or now - last_status_pub >= STATUS_PERIOD:
+        last_mode, last_status_pub = mode, now
+        mqtt.publish_json(mqtt.topic_status, mqtt_status(), qos=0)
     if now - last_broadcast > 0.1:
         last_broadcast = now
         broadcast()

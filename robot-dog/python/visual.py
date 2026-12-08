@@ -26,6 +26,7 @@ class VisionObs:
     target: dict = None           # tracker target (cx, height, ...) or None
     ambiguous: bool = False
     yaw_at_capture: float = None  # IMU yaw when the frame was taken (None if unknown)
+    labels: tuple = ()            # every label detected in this frame (with confidence)
 
 
 @dataclass

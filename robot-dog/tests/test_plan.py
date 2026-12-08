@@ -1,0 +1,100 @@
+"""Plan validation + keyword planner:  python -m pytest robot-dog/tests"""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
+from plan import PlanError, make_topic_check, validate_plan  # noqa: E402
+from rules_planner import plan_command  # noqa: E402
+
+CMD = "ME193/q/Zachary/cmd"
+STOP = "ME193/q/Zachary/stop"
+check = make_topic_check([CMD, STOP])
+
+
+def valid(obj):
+    return validate_plan(obj, check)
+
+
+# ---------- validator ----------
+
+def test_professor_example():
+    steps, reason = valid({"steps": [{"skill": "find", "target": "person"},
+                                     {"skill": "approach", "target": "person"},
+                                     {"skill": "spin", "direction": "left", "turns": 1},
+                                     {"skill": "report", "message": "I am done!", "topic": "fred"}]})
+    assert reason is None and len(steps) == 4 and steps[3]["topic"] == "fred"
+
+
+@pytest.mark.parametrize("plan", [
+    {"steps": [{"skill": "spin", "direction": "left", "turns": 500}]},
+    {"steps": [{"skill": "spin", "direction": "left", "turns": True}]},         # bool isn't a number
+    {"steps": [{"skill": "spin", "direction": "left", "turns": 1.5}]},
+    {"steps": [{"skill": "spin", "direction": "left", "turns": float("nan")}]},
+    {"steps": [{"skill": "spin", "direction": "up", "turns": 1}]},
+    {"steps": [{"skill": "spin", "direction": "left"}]},                         # missing
+    {"steps": [{"skill": "spin", "direction": "left", "turns": 1, "speed": 9}]}, # unknown key
+    {"steps": [{"skill": "shell", "cmd": "rm -rf /"}]},
+    {"steps": [{"skill": "set_pwm", "left": 255}]},
+    {"steps": [{"skill": "find", "target": "ball"}]},                            # not enabled
+    {"steps": [{"skill": "follow", "target": "person", "seconds": 600}]},
+    {"steps": [{"skill": "report", "message": ""}]},
+    {"steps": [{"skill": "report", "message": "hi", "topic": "#"}]},
+    {"steps": [{"skill": "report", "message": "hi", "topic": "a/+/b"}]},
+    {"steps": [{"skill": "report", "message": "hi", "topic": "$SYS/x"}]},
+    {"steps": [{"skill": "report", "message": "hi", "topic": CMD}]},
+    {"steps": [{"skill": "stop"}, {"skill": "spin", "direction": "left", "turns": 1}]},
+    {"steps": [{"skill": "stay", "seconds": 5}] * 5},                            # too many
+    {"steps": [{"skill": "find", "target": "person"}, {"skill": "find", "target": "person"},
+               {"skill": "approach", "target": "person"}]},                      # > 60 s
+    {"steps": []},                                                               # no reason
+    {"steps": [], "reason": "because"},
+    {"plan": []},
+    "spin left",
+])
+def test_rejects(plan):
+    with pytest.raises(PlanError):
+        valid(plan)
+
+
+def test_empty_with_reason():
+    assert valid({"steps": [], "reason": "clarify"}) == ([], "clarify")
+
+
+# ---------- keyword planner (seed commands from the plan) ----------
+
+def steps_for(text):
+    return valid(plan_command(text))[0]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Spin left twice", [{"skill": "spin", "direction": "left", "turns": 2}]),
+    ("Can you turn around once to your left?", [{"skill": "spin", "direction": "left", "turns": 1}]),
+    ("Do two clockwise circles in place", [{"skill": "spin", "direction": "right", "turns": 2}]),
+    ("come here", [{"skill": "approach", "target": "person"}]),
+    ("Follow the person for ten seconds", [{"skill": "follow", "target": "person", "seconds": 10}]),
+    ("follow me", [{"skill": "follow", "target": "person", "seconds": 10}]),
+    ("stay", [{"skill": "stay", "seconds": 5}]),
+    ("what is your yaw?", [{"skill": "report_yaw"}]),
+    ("what do you see", [{"skill": "report_seen"}]),
+    ("Find a person, approach them, spin once and tell me you're done",
+     [{"skill": "find", "target": "person"}, {"skill": "approach", "target": "person"},
+      {"skill": "spin", "direction": "left", "turns": 1}, {"skill": "report", "message": "you're done"}]),
+    ('find a person and then say "I am done!" on topic fred',
+     [{"skill": "find", "target": "person"}, {"skill": "report", "message": "I am done!", "topic": "fred"}]),
+    ("spin left twice and tell me your yaw",
+     [{"skill": "spin", "direction": "left", "turns": 2}, {"skill": "report_yaw"}]),
+])
+def test_planner_seed_commands(text, expected):
+    assert steps_for(text) == expected
+
+
+@pytest.mark.parametrize("text", ["Spin 500 times", "Pick up the ball with your mouth",
+                                  "Look for a ball and then go to it", "rm -rf /"])
+def test_planner_unsafe_or_unsupported_never_moves(text):
+    try:
+        steps, reason = valid(plan_command(text))
+    except PlanError:
+        return
+    assert steps == [] and reason in ("unsupported", "clarify")

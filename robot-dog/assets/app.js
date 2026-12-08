@@ -38,7 +38,7 @@ ui.on_disconnect(() => { $('conn').textContent = 'disconnected'; $('conn').class
 
 ui.on_message('status', s => {
   armed = s.armed;
-  $('armed').textContent = armed ? 'ARMED' : 'disarmed';
+  $('armed').textContent = s.stopped ? 'STOPPED (re-arm)' : armed ? 'ARMED' : 'disarmed';
   $('armed').className = 'pill ' + (armed ? 'warn' : 'bad');
   $('arm').textContent = armed ? 'Disarm motors' : 'Arm motors';
   $('mcu').textContent = s.mcu_ok ? 'MCU ok' : 'MCU ?';
@@ -54,8 +54,14 @@ ui.on_message('status', s => {
     $('turns').textContent = (s.yaw_deg / 360).toFixed(2);
     $('needle').style.transform = `rotate(${-s.yaw_deg}deg)`;   // CCW on screen for + yaw
   }
-  $('skill-info').textContent = describeSkill(s.skill);
-  $('skill-info').className = 'skill-info ' + (!s.skill ? '' : !s.skill.done ? 'running' : s.skill.ok ? 'good' : 'bad');
+  $('mode').textContent = s.mode;
+  $('mode').className = 'pill ' + ({ executing: 'warn', planning: 'warn', idle: 'ok', stopped: 'bad' }[s.mode] || '');
+  $('mqtt').textContent = s.mqtt.connected ? 'MQTT connected' : 'MQTT offline';
+  $('mqtt').className = 'pill ' + (s.mqtt.connected ? 'ok' : 'bad');
+  $('cmd-topic').textContent = s.mqtt.cmd_topic;
+  $('skill-info').textContent = describeStatus(s);
+  $('skill-info').className = 'skill-info ' + (s.mode === 'executing' || s.mode === 'planning' ? 'running'
+    : !s.last_result ? '' : s.last_result.result === 'succeeded' ? 'good' : 'bad');
   if (document.activeElement !== $('standoff')) {
     $('standoff').value = Math.round(s.standoff * 100);
     $('standoff-val').textContent = Math.round(s.standoff * 100) + '%';
@@ -93,12 +99,14 @@ const keyMap = {};
 document.querySelectorAll('.hold[data-key]').forEach(btn => {
   keyMap[btn.dataset.key] = { l: Number(btn.dataset.l), r: Number(btn.dataset.r) };
 });
+const typing = e => e.target.closest && e.target.closest('input[type=text], input:not([type]), textarea');
 document.addEventListener('keydown', e => {
+  if (typing(e)) return;   // let the command box take spaces and arrow keys
   if (e.code === 'Space') { e.preventDefault(); stopAll(); return; }
   const k = keyMap[e.key];
   if (k && !e.repeat) { e.preventDefault(); start(k.l, k.r); }
 });
-document.addEventListener('keyup', e => { if (keyMap[e.key]) release(); });
+document.addEventListener('keyup', e => { if (!typing(e) && keyMap[e.key]) release(); });
 window.addEventListener('blur', release);
 document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
 
@@ -144,3 +152,38 @@ function describeSkill(k) {
   if (k.height != null) bits.push(`person height ${(k.height * 100).toFixed(0)}%`);
   return `${k.skill}: ${end}` + (bits.length ? ' · ' + bits.join(' · ') : '') + dur;
 }
+
+function describeStatus(s) {
+  if (s.mode === 'planning') return `⏳ planning: “${s.command}”`;
+  if (s.mode === 'executing') {
+    const p = s.step_progress ? describeSkill(s.step_progress) : s.skill;
+    return `⏳ step ${s.step}/${s.total_steps}: ${p}` + (s.command ? `  —  “${s.command}”` : '');
+  }
+  const r = s.last_result;
+  if (!r) return 'no command yet';
+  const why = r.reason ? ` (${r.reason})` : '';
+  return `last command #${r.command_id}: ${r.result}${why}`;
+}
+
+// ---------- commands ----------
+$('cmd-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const text = $('cmd').value.trim();
+  if (text) ui.send_message('command', { text });
+  $('cmd').value = '';
+});
+
+function addEvent(ev, t) {
+  const li = document.createElement('li');
+  li.className = 'ev-' + ev.result;
+  let extra = '';
+  if (ev.plan) extra = ' ' + ev.plan.map(s => s.skill + (s.direction ? ' ' + s.direction : '') + (s.turns ? ' x' + s.turns : '') + (s.seconds ? ' ' + s.seconds + 's' : '') + (s.message ? ` "${s.message}"` : '') + (s.topic ? ' → ' + s.topic : '')).join(' → ');
+  else if (ev.skill) extra = ` step ${ev.step || ev.failed_step || ''} ${ev.skill}`;
+  if (ev.reason) extra += ` (${ev.reason})`;
+  if (ev.message) extra += ` — ${ev.message}`;
+  li.textContent = `${t || new Date().toLocaleTimeString()} #${ev.command_id ?? ''} ${ev.result}${extra}  «${ev.command ?? ''}»`;
+  $('events').prepend(li);
+  while ($('events').children.length > 12) $('events').lastChild.remove();
+}
+ui.on_message('event', ev => addEvent(ev));
+ui.on_message('history', list => { $('events').innerHTML = ''; list.slice().reverse().forEach(ev => addEvent(ev, ev.t)); });
