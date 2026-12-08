@@ -154,12 +154,25 @@ class VisionWorker:
         self.detect_ms = None
         self.error = None
         self._stop = threading.Event()
+        self._paused = threading.Event()   # set while the LLM needs the CPU
 
     def start(self):
         for i in range(self.workers):
             t = threading.Thread(target=self._run, args=(i,), name=f"vision{i}", daemon=True)
             t.start()
             self._threads.append(t)
+
+    def pause(self, on=True):
+        """Stop running detection (frees ~1 CPU core). Snapshots go stale, so
+        nothing that needs vision will move while paused."""
+        if on:
+            self._paused.set()
+        else:
+            self._paused.clear()
+
+    @property
+    def paused(self):
+        return self._paused.is_set()
 
     def stop(self):
         self._stop.set()
@@ -195,6 +208,9 @@ class VisionWorker:
         import cv2
         time.sleep(0.25 * index)   # stagger workers so results arrive evenly
         while not self._stop.is_set():
+            if self._paused.is_set():
+                time.sleep(0.05)
+                continue
             if not self._ensure_open():
                 continue
             try:

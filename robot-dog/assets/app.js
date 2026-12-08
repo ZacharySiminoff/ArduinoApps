@@ -59,6 +59,8 @@ ui.on_message('status', s => {
   $('mqtt').textContent = s.mqtt.connected ? 'MQTT connected' : 'MQTT offline';
   $('mqtt').className = 'pill ' + (s.mqtt.connected ? 'ok' : 'bad');
   $('cmd-topic').textContent = s.mqtt.cmd_topic;
+  $('llm').textContent = 'LLM ' + s.llm + (s.vision_paused ? ' · camera paused' : '');
+  $('llm').className = 'pill ' + ({ ready: 'ok', warming: 'warn', starting: 'warn' }[s.llm] || 'bad');
   $('skill-info').textContent = describeStatus(s);
   $('skill-info').className = 'skill-info ' + (s.mode === 'executing' || s.mode === 'planning' ? 'running'
     : !s.last_result ? '' : s.last_result.result === 'succeeded' ? 'good' : 'bad');
@@ -180,6 +182,7 @@ function addEvent(ev, t) {
   if (ev.plan) extra = ' ' + ev.plan.map(s => s.skill + (s.direction ? ' ' + s.direction : '') + (s.turns ? ' x' + s.turns : '') + (s.seconds ? ' ' + s.seconds + 's' : '') + (s.message ? ` "${s.message}"` : '') + (s.topic ? ' → ' + s.topic : '')).join(' → ');
   else if (ev.skill) extra = ` step ${ev.step || ev.failed_step || ''} ${ev.skill}`;
   if (ev.reason) extra += ` (${ev.reason})`;
+  if (ev.planner) extra += ` [${ev.planner}${ev.llm_output ? ': ' + ev.llm_output : ''}${ev.planning_s != null ? ', ' + ev.planning_s + ' s' : ''}]`;
   if (ev.message) extra += ` — ${ev.message}`;
   li.textContent = `${t || new Date().toLocaleTimeString()} #${ev.command_id ?? ''} ${ev.result}${extra}  «${ev.command ?? ''}»`;
   $('events').prepend(li);

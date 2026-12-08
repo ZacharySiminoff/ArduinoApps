@@ -93,17 +93,18 @@ class Scheduler:
         return self._event(cid, text, "rejected", reason=reason, **extra)
 
     # ---- execution ----
-    def start(self, cid, text, steps, world, now, armed, source="mqtt"):
+    def start(self, cid, text, steps, world, now, armed, source="mqtt", info=None):
         """Start a validated plan. Returns False (and publishes rejected) if it can't run."""
         if self.cmd is not None:
             self.reject(cid, text, "busy")
             return False
+        info = info or {}
         if needs_motion(steps) and not armed:
-            self.reject(cid, text, "disarmed: motors must be armed locally first", plan=steps)
+            self.reject(cid, text, "disarmed: motors must be armed locally first", plan=steps, **info)
             return False
         self.cmd = {"id": cid, "text": text, "source": source, "steps": steps}
         self.index = 0
-        self._event(cid, text, "accepted", plan=steps)
+        self._event(cid, text, "accepted", plan=steps, **info)
         self._start_step(world, now)
         return True
 

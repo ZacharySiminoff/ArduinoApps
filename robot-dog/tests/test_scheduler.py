@@ -96,7 +96,7 @@ def test_report_seen_needs_fresh_vision():
     f.run([{"skill": "report_seen"}])
     assert f.events[-1]["result"] == "failed" and f.events[-1]["reason"] == "vision_unavailable"
     f2 = Fake()
-    f2.world.obs = VisionObs(0.0, None, False, 0.0, ("person", "chair", "person"))
+    f2.world.obs = VisionObs(0.5, None, False, 0.0, ("person", "chair", "person"))
     f2.run([{"skill": "report_seen"}])
     assert f2.published[0][1] == "I see a chair, 2 persons."
 

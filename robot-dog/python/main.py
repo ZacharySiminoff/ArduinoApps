@@ -23,8 +23,9 @@ from collections import deque
 from arduino.app_bricks.web_ui import WebUI
 from arduino.app_utils import App, Bridge, Logger
 
+from llm_planner import LlmPlanner
 from mqtt_io import MqttLink
-from plan import PlanError, make_topic_check, validate_plan
+from plan import PlanError, check_grounded, make_topic_check, validate_plan
 from rules_planner import plan_command
 from scheduler import Scheduler
 from steps import World
@@ -45,6 +46,8 @@ IMU_STATES = {0: "no sensor", 1: "calibrating", 2: "ok"}
 VISION_STALE = VisualConfig.stale_s
 YAW_HISTORY_S = 3.0
 STATUS_PERIOD = 1.0        # MQTT status publish period
+LLM_MODEL = "Qwen3.5-0.8B-Q4_0"
+PAUSE_VISION_WHILE_PLANNING = True   # frees a CPU core for the LLM (dog is still while planning)
 
 lock = threading.Lock()
 state = {
@@ -62,6 +65,7 @@ state = {
     "obs": None,
     "standoff": VisualConfig.desired_height,
     "reset_tracker": False,
+    "llm": "starting",     # starting | warming | ready | offline
 }
 yaw_hist = deque()
 plan_results = queue.Queue()
@@ -150,6 +154,8 @@ def status():
     s["vision_fps"] = round(vision.fps, 2)
     s["person_visible"] = bool(s["vision_ok"] and obs and obs.target)
     s["mqtt"] = {"connected": mqtt.connected, "cmd_topic": mqtt.topic_cmd, "received": mqtt.received}
+    s["llm"] = state["llm"]
+    s["vision_paused"] = vision.paused
     return s
 
 
@@ -239,13 +245,45 @@ def submit_text(text, source):
 
     def work():
         t0 = time.monotonic()
-        try:
+        info = {}
+        if state["llm"] == "ready":
+            if PAUSE_VISION_WHILE_PLANNING:
+                vision.pause(True)
+            try:
+                result, line = llm.plan(text)
+                info = {"planner": "llm", "llm_output": line, "llm_stats": llm.last_stats}
+                if not plan_ok(result, text):
+                    # small model said no / wrote something invalid: try the keyword planner
+                    alt = plan_command(text)
+                    if plan_ok(alt, text):
+                        result = alt
+                        info["planner"] = "rules (llm plan rejected)"
+            except ValueError as e:          # model wrote something unparsable
+                result = PlanError(f"couldn't parse model output: {e}")
+                info = {"planner": "llm"}
+            except Exception as e:  # noqa: BLE001  (server down / timeout): fall back, say so
+                logger.warning(f"LLM failed ({e}); using keyword planner")
+                result = plan_command(text)
+                info = {"planner": "rules (llm failed)"}
+            finally:
+                vision.pause(False)
+        else:
             result = plan_command(text)
-        except Exception as e:  # noqa: BLE001
-            result = e
-        plan_results.put((cid, text, result, time.monotonic() - t0))
+            info = {"planner": f"rules (llm {state['llm']})"}
+        info["planning_s"] = round(time.monotonic() - t0, 1)
+        plan_results.put((cid, text, result, info))
     threading.Thread(target=work, name=f"plan-{cid}", daemon=True).start()
     logger.info(f"planning command {cid} from {source}: {text!r} ({now:.1f})")
+
+
+def plan_ok(plan, text):
+    """True if a plan validates, is grounded and actually does something."""
+    try:
+        steps, _ = validate_plan(plan, topic_check)
+        check_grounded(steps, text)
+        return bool(steps)
+    except PlanError:
+        return False
 
 
 def mqtt_status_unlocked():
@@ -254,26 +292,27 @@ def mqtt_status_unlocked():
             "mode": scheduler.mode(state["armed"], state["stopped"]), **scheduler.status()}
 
 
-def handle_plan_result(cid, text, result, secs, now):
+def handle_plan_result(cid, text, result, info, now):
     """Main loop, lock held."""
     if not scheduler.planning or scheduler.planning["id"] != cid:
         return   # cancelled while planning: drop it
     p = scheduler.end_planning()
     if isinstance(result, Exception):
-        scheduler.reject(cid, text, f"planner error: {result}")
+        scheduler.reject(cid, text, f"planner error: {result}", **info)
         return
     try:
         steps, reason = validate_plan(result, topic_check)
+        check_grounded(steps, text)
     except PlanError as e:
-        scheduler.reject(cid, text, f"invalid plan: {e}", raw_plan=result)
+        scheduler.reject(cid, text, f"invalid plan: {e}", raw_plan=result, **info)
         return
     if not steps:
         msg = ("Sorry, I can't do that." if reason == "unsupported"
                else "I didn't understand. Could you say that differently?")
-        scheduler.reject(cid, text, reason, message=msg)
+        scheduler.reject(cid, text, reason, message=msg, **info)
         return
     scheduler.start(cid, text, steps, world(now), now, state["armed"] and not state["stopped"],
-                    source=p["source"])
+                    source=p["source"], info=info)
 
 
 def run_local_plan(steps, label):
@@ -415,9 +454,27 @@ web_ui.on_message("command", on_command)
 web_ui.on_connect(lambda sid: (broadcast(), web_ui.send_message("history", list(history))))
 web_ui.expose_api("GET", "/api/status", status)
 
+llm = LlmPlanner(model=LLM_MODEL)
+
+
+def warm_llm():
+    """Load the model and cache the prompt (minutes on first start). Retries until it works."""
+    while True:
+        state["llm"] = "warming"
+        t0 = time.monotonic()
+        if llm.warm_up():
+            state["llm"] = "ready"
+            logger.info(f"LLM {LLM_MODEL} ready ({time.monotonic() - t0:.0f}s warm-up)")
+            return
+        state["llm"] = "offline"
+        logger.warning("LLM not reachable yet; retrying in 15 s (keyword planner meanwhile)")
+        time.sleep(15)
+
+
 set_armed(False)       # motors start disarmed even if the sketch kept running
 vision.start()
 mqtt.start()
+threading.Thread(target=warm_llm, name="llm-warmup", daemon=True).start()
 
 last_broadcast = 0.0
 last_status_pub = 0.0

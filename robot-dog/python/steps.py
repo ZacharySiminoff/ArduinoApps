@@ -188,6 +188,16 @@ class ReportYawStep(_ReportStep):
 
 
 class ReportSeenStep(_ReportStep):
+    WAIT_S = 3.0   # camera may have just resumed (paused during planning)
+
+    def tick(self, world, now):
+        obs = world.obs
+        fresh = obs is not None and now - obs.captured_at <= world.vision_stale_s \
+            and obs.captured_at >= self.started_at - 0.5
+        if not fresh and now - self.started_at < self.WAIT_S:
+            return 0.0, 0.0
+        return super().tick(world, now)
+
     def text(self, world, now):
         obs = world.obs
         if obs is None or now - obs.captured_at > world.vision_stale_s:

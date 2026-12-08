@@ -98,3 +98,29 @@ def test_planner_unsafe_or_unsupported_never_moves(text):
     except PlanError:
         return
     assert steps == [] and reason in ("unsupported", "clarify")
+
+
+# ---------- grounding (invented details) ----------
+
+from plan import check_grounded  # noqa: E402
+
+
+def test_grounding_rejects_invented_topic():
+    with pytest.raises(PlanError):
+        check_grounded([{"skill": "report_yaw", "topic": "heading"}], "what's your yaw?")
+    with pytest.raises(PlanError):
+        check_grounded([{"skill": "report", "message": "hi", "topic": "fred"}], "say hi")
+    with pytest.raises(PlanError):   # 'fred' inside 'frederick' doesn't count
+        check_grounded([{"skill": "report", "message": "hi", "topic": "fred"}], "say hi to frederick")
+
+
+def test_grounding_accepts_named_topic_and_quote():
+    check_grounded([{"skill": "report", "message": "I am done!", "topic": "fred"}],
+                   'find a person and say "I am done!" on topic fred')
+    check_grounded([{"skill": "report_yaw", "topic": "zz/yaw"}], "send your angle to topic zz/yaw.")
+    check_grounded([{"skill": "report", "message": "you're done"}], "tell me you're done")
+
+
+def test_grounding_rejects_changed_quote():
+    with pytest.raises(PlanError):
+        check_grounded([{"skill": "report", "message": "I'm done"}], 'say "I am done!"')

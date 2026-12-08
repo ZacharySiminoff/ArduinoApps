@@ -149,3 +149,24 @@ def validate_plan(obj, topic_check):
 
 def needs_motion(steps):
     return any(s["skill"] in MOTION_SKILLS for s in steps)
+
+
+_QUOTE_RE = re.compile(r"[\"“”]([^\"“”]+)[\"“”]")
+
+
+def check_grounded(steps, text):
+    """Reject plan details the user never said (models invent topics/messages).
+
+    - Every report topic must appear literally in the command text.
+    - If the command quotes text, every report message must be one of the quotes.
+    Raises PlanError.
+    """
+    lowered = text.lower()
+    quotes = [q.strip() for q in _QUOTE_RE.findall(text)]
+    for i, s in enumerate(steps, 1):
+        topic = s.get("topic")
+        if topic is not None and not re.search(r"(?<![\w/.-])" + re.escape(topic.lower()) + r"(?![\w/-])",
+                                               lowered):
+            raise PlanError(f"step {i} ({s['skill']}): topic {topic!r} was not in the command")
+        if s["skill"] == "report" and quotes and s["message"] not in quotes:
+            raise PlanError(f"step {i} (report): message doesn't match the quoted text")

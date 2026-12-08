@@ -12,6 +12,11 @@ _SPLIT_RE = re.compile(r"\s*(?:,\s*and then|,\s*then|,\s*and\b|,|\band then\b|\b
                        re.I)
 
 
+# greetings / politeness on their own ("hey buddy, ...", "..., please")
+_FILLER_RE = re.compile(r"^\W*(?:(?:hey|hi|hello|ok|okay|yo|please|good|boy|girl|buddy|doggy|doggo|pup|puppy|"
+                        r"dog|now|so|well|alright)\W*)+$", re.I)
+
+
 def _number(text, default=None):
     m = re.search(r"(\d+(?:\.\d+)?)", text)
     if m:
@@ -100,7 +105,7 @@ def plan_command(text):
                             part, flags=re.I):
             for k, v in quoted.items():
                 sub = sub.replace(k, v)
-            if not sub.strip():
+            if not sub.strip() or _FILLER_RE.match(sub):
                 continue
             st = _clause(sub)
             if st is None:
