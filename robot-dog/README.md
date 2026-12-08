@@ -143,7 +143,8 @@ Steps run in order. If a step fails, the plan stops there and later steps
 | **approach** | Turns to face the person and drives up to them, stopping at the standoff distance (slider). If they're already close, it just succeeds. | 15 s timeout. Fails if the person is lost for 2 s or two people overlap. | yes |
 | **follow** | Keeps facing the person and holds the standoff distance for a set time, then stops. | 1–15 s, default 10. Fails if the person is lost for 2 s. | yes |
 | **stay** | Sits still. | 1–30 s, default 5. | no |
-| **report** | Sends a message. | 1–200 characters. Exact quoted text if you quote it. Optional topic. | no |
+| **display** | Writes text on the dog's LED matrix. Short text (1–2 letters) shows still; longer text scrolls across once. | 1–40 characters, plain letters/numbers/punctuation. Quote it for exact text. | no |
+| **report** | Sends a message. It also scrolls across the LED matrix. | 1–200 characters. Exact quoted text if you quote it. Optional topic. | no |
 | **report_yaw** | Sends the real IMU heading: wrapped (−180…180) and total turned. | Optional topic. | no |
 | **report_seen** | Sends what the camera sees right now ("I see a person, a chair."). | Optional topic. Uses the object detector's labels, which are sometimes wrong. | no |
 
@@ -151,8 +152,16 @@ Steps run in order. If a step fails, the plan stops there and later steps
 "find the ball" is rejected for now.
 
 **The dog can't:** drive a distance or direction ("go forward 3 m"), fetch or
-pick anything up, bark, change motor settings, show LED text, or do more than
-2 spins in a row. These are rejected as `unsupported` or as an invalid plan.
+pick anything up, bark, change motor settings, or do more than 2 spins in a
+row.
+
+**LED matrix.** Besides the `display` skill, the matrix shows:
+- **HI** once the language model is ready.
+- Every outgoing `report` message.
+- The result of each command: **SUCCESS**, **FAILED**, **REJECTED** or
+  **STOP**.
+
+Messages play one after another, so they don't cut each other off. These are rejected as `unsupported` or as an invalid plan.
 
 ---
 
@@ -168,6 +177,8 @@ pick anything up, bark, change motor settings, show LED text, or do more than
 | `go find somebody` | find person |
 | `follow me for 8 seconds` | follow person 8 |
 | `sit` / `stay for 12 seconds` | stay 5 / stay 12 |
+| `show hello on your screen` | display "hello" |
+| `display "GO TEAM" then spin left` | display "GO TEAM" → spin left 1 |
 | `what's your heading?` | report_yaw |
 | `hey buddy, what is in front of you?` | report_seen |
 | `spin left twice and tell me your yaw` | spin left 2 → report_yaw |
@@ -230,7 +241,8 @@ pick anything up, bark, change motor settings, show LED text, or do more than
 - **Microcontroller** (`sketch/sketch.ino`). Drives the Maker Drive's PWM
   inputs, enforces arm/disarm, the 0.3 s watchdog and the speed cap. It reads
   the MPU-6050 100 times a second and sends heading to Linux 20 times a
-  second.
+  second. It also draws text on the LED matrix. Scrolling advances one step
+  per loop pass, so it never blocks the watchdog.
 - **IMU heading.** At startup the board measures the gyro's drift and which way
   gravity points, then tracks rotation about "up". So the IMU can be mounted
   any way round. Heading is relative to power-on (or *Zero heading*) and
@@ -308,6 +320,7 @@ After changing anything, deploy (§10).
 | `python/spin.py`, `python/visual.py` | Spin, find/approach/follow controllers |
 | `python/vision.py` | Camera + detector worker, person tracker |
 | `python/mqtt_io.py` | MQTT over WebSockets |
+| `python/led.py` | LED matrix message queue |
 | `assets/` | Web page |
 | `tests/` | Off-board tests (no board needed) |
 | `tools/llm_eval.py` | Scores the language model on ~27 commands (runs on the board) |

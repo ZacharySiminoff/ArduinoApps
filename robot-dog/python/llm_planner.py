@@ -32,6 +32,7 @@ approach person              go up to the person ("come here", "come", "go to th
 follow person N              follow the person for N seconds (default 10)
 stay N                       sit still for N seconds (default 5)
 say "TEXT"                   send a message; TEXT = the words the user wants said
+show "TEXT"                  write TEXT on the dog's LED screen (screen, display, matrix, lights)
 yaw                          report the dog's heading / angle / yaw
 see                          report what the camera sees
 Add "to TOPIC" after say / yaw / see ONLY if the user names a topic or channel.
@@ -58,6 +59,9 @@ FEW_SHOT = [
     ("what's that over there?", "see"),
     ("report your yaw on topic abc/def", "yaw to abc/def"),
     ('say "hello world"', 'say "hello world"'),
+    ("show hello on your screen", 'show "hello"'),
+    ('display "GO TEAM" on the leds', 'show "GO TEAM"'),
+    ("write hi on your display then spin left", 'show "hi" ; spin left 1'),
     ('find someone, go to them and then say "hi there" on topic bob',
      'find person ; approach person ; say "hi there" to bob'),
     ("spin right once, then tell me you finished", 'spin right 1 ; say "I finished"'),
@@ -70,13 +74,14 @@ FEW_SHOT = [
 GRAMMAR = r'''
 root   ::= none | step (" ; " step){0,5}
 none   ::= "NONE " ("unsupported" | "clarify")
-step   ::= spin | find | appr | follow | stay | say | yaw | see
+step   ::= spin | find | appr | follow | stay | say | show | yaw | see
 spin   ::= "spin " ("left" | "right") " " num
 find   ::= "find " word
 appr   ::= "approach " word
 follow ::= "follow " word " " num
 stay   ::= "stay " num
 say    ::= "say \"" [^"\n]{1,200} "\"" to?
+show   ::= "show \"" [^"\n]{1,60} "\""
 yaw    ::= "yaw" to?
 see    ::= "see" to?
 to     ::= " to " [A-Za-z0-9_/.$#+-]{1,100}
@@ -92,6 +97,7 @@ _STEP_RES = [
     (re.compile(r"^stay (\d+)$"), lambda m: {"skill": "stay", "seconds": int(m[1])}),
     (re.compile(r'^say "([^"\n]+)"(?: to (\S+))?$'),
      lambda m: {"skill": "report", "message": m[1], **({"topic": m[2]} if m[2] else {})}),
+    (re.compile(r'^show "([^"\n]+)"$'), lambda m: {"skill": "display", "text": m[1]}),
     (re.compile(r"^yaw(?: to (\S+))?$"), lambda m: {"skill": "report_yaw", **({"topic": m[1]} if m[1] else {})}),
     (re.compile(r"^see(?: to (\S+))?$"), lambda m: {"skill": "report_seen", **({"topic": m[1]} if m[1] else {})}),
 ]
@@ -128,6 +134,7 @@ def to_dsl(plan):
                     "follow": lambda: f"follow {s['target']} {s['seconds']:g}",
                     "stay": lambda: f"stay {s['seconds']:g}",
                     "report": lambda: f'say "{s["message"]}"{to}',
+                    "display": lambda: f'show "{s["text"]}"',
                     "report_yaw": lambda: f"yaw{to}",
                     "report_seen": lambda: f"see{to}"}[k]())
     return " ; ".join(out)

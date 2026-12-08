@@ -20,11 +20,12 @@ from steps import make_step
 
 
 class Scheduler:
-    def __init__(self, publish, respond, default_report_topic, logger=None):
+    def __init__(self, publish, respond, default_report_topic, logger=None, display=None):
         """publish(topic, text): send to any (validated) topic.
         respond(dict): send a lifecycle event to the response topic."""
         self.publish = publish
         self.respond = respond
+        self.display = display      # display(text, now) -> time it finishes showing
         self.default_topic = default_report_topic
         self.logger = logger
         self.cmd = None             # {"id", "text", "source", "steps"}
@@ -110,7 +111,7 @@ class Scheduler:
 
     def _start_step(self, world, now):
         args = self.cmd["steps"][self.index]
-        self.step = make_step(args, self.publish, self.default_topic)
+        self.step = make_step(args, self.publish, self.default_topic, self.display)
         self.step.start(world, now)
         self._event(self.cmd["id"], self.cmd["text"], "running", step=self.index + 1,
                     total_steps=len(self.cmd["steps"]), skill=args["skill"])

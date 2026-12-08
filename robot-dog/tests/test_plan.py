@@ -124,3 +124,25 @@ def test_grounding_accepts_named_topic_and_quote():
 def test_grounding_rejects_changed_quote():
     with pytest.raises(PlanError):
         check_grounded([{"skill": "report", "message": "I'm done"}], 'say "I am done!"')
+
+
+# ---------- LED display ----------
+
+def test_display_validates_and_is_grounded():
+    steps, _ = valid({"steps": [{"skill": "display", "text": "hello"}]})
+    check_grounded(steps, "show hello on your screen")
+    with pytest.raises(PlanError):
+        check_grounded([{"skill": "display", "text": "woof"}], "show hello on your screen")
+    with pytest.raises(PlanError):
+        valid({"steps": [{"skill": "display", "text": "x" * 41}]})
+
+
+def test_led_queue_plays_in_order():
+    from led import LedQueue, duration
+    q = LedQueue()
+    end = q.push("I am done!", 0.0)
+    q.push("SUCCESS", 0.0)
+    assert q.due(0.0) == "I am done!"
+    assert q.due(0.1) is None
+    assert q.due(duration("I am done!")) == "SUCCESS"
+    assert end == pytest.approx(duration("I am done!"))

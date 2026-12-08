@@ -84,6 +84,8 @@ SKILLS = {
                "seconds": lambda a: a["seconds"]},
     "stay": {"args": {"seconds": (True, lambda v, t: _num(v, 1, 30, "seconds"))},
              "seconds": lambda a: a["seconds"]},
+    "display": {"args": {"text": (True, lambda v, t: _text(v, 1, 40, "text"))},
+                "seconds": lambda a: 1.5 + 0.5 * len(a["text"])},
     "report": {"args": {"message": (True, lambda v, t: _text(v, 1, 200, "message")),
                         "topic": (False, lambda v, t: t(v))},
                "seconds": lambda a: 0.0},
@@ -170,3 +172,8 @@ def check_grounded(steps, text):
             raise PlanError(f"step {i} ({s['skill']}): topic {topic!r} was not in the command")
         if s["skill"] == "report" and quotes and s["message"] not in quotes:
             raise PlanError(f"step {i} (report): message doesn't match the quoted text")
+        if s["skill"] == "display":
+            if quotes and s["text"] not in quotes:
+                raise PlanError(f"step {i} (display): text doesn't match the quoted text")
+            if not quotes and s["text"].lower() not in lowered:
+                raise PlanError(f"step {i} (display): text {s['text']!r} was not in the command")

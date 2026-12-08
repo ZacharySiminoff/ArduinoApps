@@ -23,6 +23,7 @@ from collections import deque
 from arduino.app_bricks.web_ui import WebUI
 from arduino.app_utils import App, Bridge, Logger
 
+from led import LedQueue
 from llm_planner import LlmPlanner
 from mqtt_io import MqttLink
 from plan import PlanError, check_grounded, make_topic_check, validate_plan
@@ -70,6 +71,15 @@ state = {
 yaw_hist = deque()
 plan_results = queue.Queue()
 history = deque(maxlen=12)   # recent command events, for the web page
+led = LedQueue()             # texts waiting for the LED matrix
+led_lock = threading.Lock()
+LED_RESULT_WORDS = {"succeeded": "SUCCESS", "failed": "FAILED", "rejected": "REJECTED", "cancelled": "STOP"}
+
+
+def led_show(text, now=None):
+    """Queue text for the LED matrix. Returns when it will have finished showing."""
+    with led_lock:
+        return led.push(text, time.monotonic() if now is None else now)
 
 web_ui = WebUI()
 mqtt = MqttLink(NAME, logger)
@@ -79,11 +89,20 @@ topic_check = make_topic_check([mqtt.topic_cmd, mqtt.topic_stop])
 def respond(ev):
     """Command lifecycle events: MQTT response topic + web page."""
     history.appendleft({**ev, "t": time.strftime("%H:%M:%S")})
+    word = LED_RESULT_WORDS.get(ev.get("result"))
+    if word:
+        led_show(word)
     mqtt.publish_json(mqtt.topic_response, ev)
     web_ui.send_message("event", ev)
 
 
-scheduler = Scheduler(mqtt.publish, respond, mqtt.topic_response, logger)
+def publish_report(topic, text):
+    """Report steps: send over MQTT and show the outgoing message on the LEDs."""
+    mqtt.publish(topic, text)
+    led_show(text)
+
+
+scheduler = Scheduler(publish_report, respond, mqtt.topic_response, logger, display=led_show)
 
 
 # ---------- helpers ----------
@@ -217,6 +236,9 @@ def set_armed(on, reason="disarmed"):
 
 def remote_stop():
     logger.info("remote STOP")
+    with led_lock:
+        led.clear()
+    led_show("STOP")
     with lock:
         state["stopped"] = True
     set_armed(False, reason="stop")
@@ -464,6 +486,7 @@ def warm_llm():
         t0 = time.monotonic()
         if llm.warm_up():
             state["llm"] = "ready"
+            led_show("HI")
             logger.info(f"LLM {LLM_MODEL} ready ({time.monotonic() - t0:.0f}s warm-up)")
             return
         state["llm"] = "offline"
@@ -528,6 +551,14 @@ def loop():
             with lock:
                 state["mcu_ok"] = False
                 state["error"] = f"set_drive failed: {e}"
+
+    with led_lock:
+        text = led.due(now)
+    if text is not None:
+        try:
+            Bridge.call("led_text", text)
+        except Exception as e:
+            logger.warning(f"led_text failed: {e}")
 
     if mode != last_mode or now - last_status_pub >= STATUS_PERIOD:
         last_mode, last_status_pub = mode, now

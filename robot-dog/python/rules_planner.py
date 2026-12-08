@@ -58,6 +58,13 @@ def _clause(c):
     if re.search(r"\bwhat (do|can) you see\b|\bwhat'?s in front\b|\bwhat are you looking at\b", c):
         st = {"skill": "report_seen"}
         return {**st, "topic": topic} if topic else st
+    if re.search(r"\b(show|display|screen|leds?|matrix)\b", c) and not re.search(r"\bshow me\b", c):
+        txt = _quoted(raw)
+        if txt is None:
+            m = re.search(r"\b(?:show|display|write|put)\s+(.+?)(?:\s+(?:on|to)\s+(?:your|the)\s+"
+                          r"(?:screen|display|leds?|matrix|lights?))?$", raw, re.I)
+            txt = m.group(1).strip().rstrip(".!?") if m else None
+        return {"skill": "display", "text": txt} if txt else {"clarify": True}
     if re.search(r"\b(tell|say|report|send|publish|post|message)\b", c):
         msg = _quoted(raw)
         if msg is None:

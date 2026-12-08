@@ -25,9 +25,15 @@
 //
 // Telemetry to Python at 20 Hz: Bridge.notify("telemetry", yaw_deg,
 //   rate_dps, imu_state, armed)   imu_state: 0 none, 1 calibrating, 2 ok
+//
+// LED matrix (13x8): Bridge.call("led_text", "HELLO"). Text that fits is shown
+// still (until replaced); longer text scrolls left once, then the matrix
+// clears. Scrolling is stepped from loop() so it never blocks the watchdog.
 
 #include <Arduino_RouterBridge.h>
 #include <Wire.h>
+#include <ArduinoGraphics.h>
+#include <Arduino_LED_Matrix.h>
 
 const int LEFT_A = 3;
 const int LEFT_B = 6;
@@ -237,6 +243,55 @@ int imuCalibrate() {
   return imuState;
 }
 
+// ---------------- LED matrix ----------------
+
+Arduino_LED_Matrix matrix;
+const int MATRIX_W = 13;
+const int CHAR_W = 5;                 // Font_5x7 advance
+const unsigned long SCROLL_STEP_MS = 90;
+String ledText = "";
+int ledX = 0;
+int ledWidth = 0;
+bool ledScrolling = false;
+unsigned long ledNextMs = 0;
+
+void ledDraw(int x) {
+  matrix.clear();
+  matrix.beginText(x, 0, 255, 255, 255);
+  matrix.print(ledText);
+  matrix.endText();
+}
+
+// Bridge.call("led_text", text): show text (replaces whatever is showing).
+int ledShow(String text) {
+  ledText = text.substring(0, 60);
+  ledWidth = ledText.length() * CHAR_W;
+  if (ledText.length() == 0) {
+    ledScrolling = false;
+    matrix.clear();
+  } else if (ledWidth <= MATRIX_W) {
+    ledScrolling = false;
+    ledDraw((MATRIX_W - ledWidth) / 2);
+  } else {
+    ledScrolling = true;
+    ledX = MATRIX_W;
+    ledNextMs = millis();
+  }
+  return 1;
+}
+
+void ledStep() {
+  if (!ledScrolling || (long)(millis() - ledNextMs) < 0) return;
+  ledNextMs += SCROLL_STEP_MS;
+  if (ledX < -ledWidth) {
+    ledScrolling = false;
+    matrix.clear();
+    return;
+  }
+  ledDraw(ledX);
+  ledX--;
+}
+
 // ---------------- Bridge commands ----------------
 
 // Bridge.call("arm", 1) to arm, Bridge.call("arm", 0) to disarm. Returns the new state.
@@ -282,6 +337,11 @@ void setup() {
   Bridge.provide_safe("ping", ping);
   Bridge.provide_safe("imu_zero", imuZero);
   Bridge.provide_safe("imu_calibrate", imuCalibrate);
+  Bridge.provide_safe("led_text", ledShow);
+
+  matrix.begin();
+  matrix.textFont(Font_5x7);
+  matrix.clear();
 
   Wire.begin();
   Wire.setClock(400000);
@@ -293,6 +353,7 @@ void loop() {
   }
 
   imuStep();
+  ledStep();
 
   if (millis() - lastTelemetryMs >= TELEMETRY_PERIOD_MS) {
     lastTelemetryMs = millis();

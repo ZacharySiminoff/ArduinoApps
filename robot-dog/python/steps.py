@@ -212,8 +212,28 @@ class ReportSeenStep(_ReportStep):
         return True, "I see " + ", ".join(parts) + "."
 
 
-def make_step(args, publish, default_topic):
+class DisplayStep(Step):
+    """Show text on the LED matrix; done once it has finished showing."""
+
+    def __init__(self, args, display):
+        super().__init__(args)
+        self.display = display
+        self.until = None
+
+    def start(self, world, now):
+        super().start(world, now)
+        self.until = self.display(self.args["text"], now)
+
+    def tick(self, world, now):
+        if now >= self.until:
+            self._finish(True, None, {"text": self.args["text"]})
+        return 0.0, 0.0
+
+
+def make_step(args, publish, default_topic, display=None):
     k = args["skill"]
+    if k == "display":
+        return DisplayStep(args, display or (lambda text, now: now))
     if k == "spin":
         return SpinStep(args)
     if k == "find":
